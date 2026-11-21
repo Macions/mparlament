@@ -1,51 +1,84 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import {
+	createContext,
+	useCallback,
+	useContext,
+	useEffect,
+	useState,
+} from "react";
 
 const AuthContext = createContext(null);
 
-export function AuthProvider({ children }) {
-	const navigate = useNavigate();
-	// useRef — stabilny "pojemnik" na navigate, nie powoduje re-renderów
-	const navigateRef = useRef(navigate);
-	useEffect(() => {
-		navigateRef.current = navigate;
-	}, [navigate]);
+function resolveIsAdmin(data) {
+	return Boolean(
+		data &&
+		(data.role === "admin" || data.permissions?.includes("MANAGE_RESOLUTIONS")),
+	);
+}
 
+export function AuthProvider({ children }) {
 	const [user, setUser] = useState(null);
 	const [isAdmin, setIsAdmin] = useState(false);
 	const [loading, setLoading] = useState(true);
 
+	const applyUser = useCallback((nextUser) => {
+		setUser(nextUser);
+		setIsAdmin(resolveIsAdmin(nextUser));
+	}, []);
+
+	const logout = useCallback(() => {
+		localStorage.removeItem("token");
+		localStorage.removeItem("tokenExpiresAt");
+		localStorage.removeItem("user");
+		setUser(null);
+		setIsAdmin(false);
+	}, []);
+
 	useEffect(() => {
+		let cancelled = false;
+
 		const fetchMe = async () => {
-			try {
-				const token = localStorage.getItem("token");
-				if (!token) {
-					navigateRef.current("/zaloguj");
-					return;
+			const token = localStorage.getItem("token");
+			if (!token) {
+				if (!cancelled) {
+					setUser(null);
+					setIsAdmin(false);
+					setLoading(false);
 				}
+				return;
+			}
+
+			try {
 				const res = await fetch("/api/auth/me", {
 					headers: { Authorization: `Bearer ${token}` },
 				});
 				if (!res.ok) throw new Error("Unauthorized");
 				const data = await res.json();
-				setUser(data);
-				setIsAdmin(
-					data.role === "admin" ||
-						data.permissions?.includes("MANAGE_RESOLUTIONS"),
-				);
+				if (!cancelled) {
+					applyUser(data);
+				}
 			} catch {
-				localStorage.removeItem("token");
-				localStorage.removeItem("user");
-				navigateRef.current("/zaloguj");
+				if (!cancelled) {
+					localStorage.removeItem("token");
+					localStorage.removeItem("tokenExpiresAt");
+					localStorage.removeItem("user");
+					setUser(null);
+					setIsAdmin(false);
+				}
 			} finally {
-				setLoading(false);
+				if (!cancelled) setLoading(false);
 			}
 		};
+
 		fetchMe();
-	}, []); // ← PUSTE deps — fetchMe tylko RAZ przy montowaniu
+		return () => {
+			cancelled = true;
+		};
+	}, [applyUser]);
 
 	return (
-		<AuthContext.Provider value={{ user, isAdmin, loading }}>
+		<AuthContext.Provider
+			value={{ user, isAdmin, loading, setUser: applyUser, logout }}
+		>
 			{children}
 		</AuthContext.Provider>
 	);

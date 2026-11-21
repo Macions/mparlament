@@ -524,3 +524,76 @@
 		transition: none;
 	}
 }
+/* ─────────────────────────────────────────────
+   Rodzaj uchwały (osobista / klubowa)
+   ───────────────────────────────────────────── */
+.kindRow {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	margin-bottom: 28px;
+	flex-wrap: wrap;
+}
+
+.kindSwitch {
+	display: inline-flex;
+	align-items: center;
+	padding: 3px;
+	border: 1px solid #d9d3c8;
+	border-radius: 6px;
+	background: #f6f2ea;
+	gap: 2px;
+}
+
+.kindBtn {
+	height: 34px;
+	padding: 0 14px;
+	border: 1px solid transparent;
+	border-radius: 4px;
+	background: transparent;
+	color: #5e574d;
+	font-size: 13px;
+	font-weight: 500;
+	cursor: pointer;
+	transition:
+		background 120ms ease,
+		color 120ms ease,
+		border-color 120ms ease;
+	white-space: nowrap;
+}
+
+.kindBtn:hover {
+	color: #14110c;
+}
+
+.kindBtnActive {
+	background: #14110c;
+	color: #fbfaf7;
+	border-color: #14110c;
+}
+
+.kindBtnActive:hover {
+	color: #fbfaf7;
+}
+
+.clubSelectWrap {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+
+@media (max-width: 720px) {
+	.kindRow,
+	.clubSelectWrap {
+		width: 100%;
+	}
+
+	.kindSwitch {
+		width: 100%;
+	}
+
+	.kindBtn {
+		flex: 1;
+	}
+}

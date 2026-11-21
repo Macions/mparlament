@@ -37,6 +37,27 @@ function getToken() {
 	}
 }
 
+function isExcludedClub(name) {
+	const normalized = (name || "").trim().replace(/\s+/g, " ").toLowerCase();
+	return normalized === "zespół organizacyjny";
+}
+
+function extractClubsFromList(list) {
+	if (!Array.isArray(list)) return [];
+	const names = list
+		.map((item) => {
+			if (typeof item === "string") return item.trim();
+			return (
+				item?.name ||
+				item?.club ||
+				item?.clubName ||
+				item?.party ||
+				""
+			).trim();
+		})
+		.filter((name) => Boolean(name) && !isExcludedClub(name));
+	return [...new Set(names)].sort((a, b) => a.localeCompare(b, "pl"));
+}
 export default function SubmitResolution() {
 	const navigate = useNavigate();
 	const [file, setFile] = useState(null);
@@ -60,24 +81,107 @@ export default function SubmitResolution() {
 	const [selectedSessionId, setSelectedSessionId] = useState("");
 	const [needsVerification, setNeedsVerification] = useState(false);
 
+	// Uchwała osobista ("personal") czy klubowa ("club")
+	const [resolutionKind, setResolutionKind] = useState("personal");
+	const [clubs, setClubs] = useState([]);
+	const [selectedClub, setSelectedClub] = useState("");
+	const [clubsLoading, setClubsLoading] = useState(false);
+	const [userClub, setUserClub] = useState("");
+
 	const estimated = useMemo(() => estimateSeconds(file), [file]);
 
 	useEffect(() => {
-		async function fetchSessions() {
+		async function fetchInitialData() {
+			const token = getToken();
+			const headers = token ? { Authorization: `Bearer ${token}` } : {};
+
 			try {
-				const token = getToken();
-				const res = await fetch("/api/sessions", {
-					headers: token ? { Authorization: `Bearer ${token}` } : {},
-				});
+				const res = await fetch("/api/sessions", { headers });
 				if (!res.ok) throw new Error("Nie udało się pobrać posiedzeń");
 				const data = await res.json();
 				setSessions(Array.isArray(data) ? data : (data.sessions ?? []));
 			} catch (err) {
 				console.error("Błąd pobierania sesji:", err);
 			}
+
+			try {
+				const meRes = await fetch("/api/auth/me", { headers });
+				if (meRes.ok) {
+					const meData = await meRes.json();
+					const detectedClub = (meData?.club || meData?.party || "").trim();
+					setUserClub(detectedClub);
+				}
+			} catch (err) {
+				console.error("Błąd pobierania danych użytkownika:", err);
+			}
 		}
-		fetchSessions();
+		fetchInitialData();
 	}, []);
+
+	useEffect(() => {
+		if (resolutionKind !== "club") return;
+
+		let cancelled = false;
+		async function loadClubs() {
+			setClubsLoading(true);
+			const token = getToken();
+			const headers = token ? { Authorization: `Bearer ${token}` } : {};
+
+			try {
+				let found = [];
+				const clubsRes = await fetch("/api/clubs", { headers });
+				if (clubsRes.ok) {
+					const clubsData = await clubsRes.json();
+					found = extractClubsFromList(
+						Array.isArray(clubsData)
+							? clubsData
+							: (clubsData.clubs ?? clubsData.data ?? []),
+					);
+				}
+
+				if (found.length === 0) {
+					const parlRes = await fetch("/api/parliamentarians", { headers });
+					if (parlRes.ok) {
+						const parlData = await parlRes.json();
+						found = extractClubsFromList(
+							Array.isArray(parlData)
+								? parlData
+								: (parlData.parliamentarians ??
+										parlData.users ??
+										parlData.data ??
+										[]),
+						);
+					}
+				}
+
+				if (userClub && !found.includes(userClub)) {
+					found = [userClub, ...found];
+				}
+
+				if (!cancelled) {
+					setClubs(found);
+					setSelectedClub((prev) => {
+						if (prev && found.includes(prev)) return prev;
+						if (userClub && found.includes(userClub)) return userClub;
+						return found[0] || "";
+					});
+				}
+			} catch (err) {
+				console.error("Błąd pobierania listy klubów:", err);
+				if (!cancelled && userClub) {
+					setClubs([userClub]);
+					setSelectedClub((prev) => prev || userClub);
+				}
+			} finally {
+				if (!cancelled) setClubsLoading(false);
+			}
+		}
+
+		loadClubs();
+		return () => {
+			cancelled = true;
+		};
+	}, [resolutionKind, userClub]);
 
 	useEffect(() => {
 		if (!loading) {
@@ -172,7 +276,7 @@ export default function SubmitResolution() {
 						let message = `Błąd ${xhr.status}`;
 						try {
 							message = JSON.parse(xhr.responseText).message || message;
-						} catch { }
+						} catch {}
 						reject(new Error(message));
 					}
 				};
@@ -278,6 +382,8 @@ export default function SubmitResolution() {
 		if (!file) return setError("Nie wybrano pliku");
 		if (!selectedSessionId || selectedSessionId === "all")
 			return setError("Wybierz posiedzenie");
+		if (resolutionKind === "club" && !selectedClub)
+			return setError("Wybierz klub dla uchwały klubowej");
 
 		setSubmitting(true);
 		setError("");
@@ -291,6 +397,11 @@ export default function SubmitResolution() {
 			if (!userRes.ok) throw new Error("Nie można pobrać danych użytkownika");
 			const userData = await userRes.json();
 
+			const isClub = resolutionKind === "club";
+			const resolvedParty = isClub
+				? selectedClub
+				: userData.club || userData.party || "Niezrzeszony";
+
 			const formData = new FormData();
 			formData.append("file", file);
 
@@ -299,7 +410,10 @@ export default function SubmitResolution() {
 				fileName,
 				author: userData.name,
 				authorId: userData.id,
-				party: userData.club || userData.party || "Niezrzeszony",
+				type: resolutionKind,
+				isClubResolution: isClub,
+				club: isClub ? selectedClub : null,
+				party: resolvedParty,
 				sessionId:
 					selectedSessionId !== "all" ? Number(selectedSessionId) : null,
 				source: parsed?.source || "regex",
@@ -320,13 +434,13 @@ export default function SubmitResolution() {
 						let data = {};
 						try {
 							data = JSON.parse(xhr.responseText);
-						} catch { }
+						} catch {}
 						resolve({ ok: true, status: xhr.status, data });
 					} else {
 						let message = `Błąd ${xhr.status}`;
 						try {
 							message = JSON.parse(xhr.responseText).message || message;
-						} catch { }
+						} catch {}
 						reject(new Error(message));
 					}
 				};
@@ -347,7 +461,8 @@ export default function SubmitResolution() {
 		}
 	};
 
-	const disabled = !selectedSessionId;
+	const disabled =
+		!selectedSessionId || (resolutionKind === "club" && !selectedClub);
 
 	const progressPercent = loading
 		? uploadProgress < 100
@@ -365,7 +480,8 @@ export default function SubmitResolution() {
 					<h1 className={styles.title}>Złóż uchwałę</h1>
 				</div>
 				<p className={styles.subtitle}>
-					Wgraj plik PDF – parser podzieli treść na rozdziały, artykuły i punkty.
+					Wgraj plik PDF – parser podzieli treść na rozdziały, artykuły i
+					punkty.
 				</p>
 			</header>
 
@@ -387,6 +503,65 @@ export default function SubmitResolution() {
 						</option>
 					))}
 				</select>
+			</div>
+
+			<div className={styles.kindRow}>
+				<span className={styles.sessionLabel}>Rodzaj uchwały</span>
+				<div
+					className={styles.kindSwitch}
+					role="group"
+					aria-label="Rodzaj uchwały"
+				>
+					<button
+						type="button"
+						className={`${styles.kindBtn} ${resolutionKind === "personal" ? styles.kindBtnActive : ""}`}
+						onClick={() => {
+							setResolutionKind("personal");
+							setError("");
+						}}
+					>
+						Osobista / prywatna
+					</button>
+					<button
+						type="button"
+						className={`${styles.kindBtn} ${resolutionKind === "club" ? styles.kindBtnActive : ""}`}
+						onClick={() => {
+							setResolutionKind("club");
+							setError("");
+						}}
+					>
+						Klubowa
+					</button>
+				</div>
+
+				{resolutionKind === "club" && (
+					<div className={styles.clubSelectWrap}>
+						<label htmlFor="club-select" className={styles.sessionLabel}>
+							Klub
+						</label>
+						<select
+							id="club-select"
+							value={selectedClub}
+							onChange={(e) => setSelectedClub(e.target.value)}
+							className={styles.select}
+							disabled={clubsLoading}
+						>
+							<option value="">
+								{clubsLoading ? "Ładowanie klubów…" : "Wybierz klub"}
+							</option>
+							{clubs
+								.filter(
+									(clubName) =>
+										clubName.trim().toLowerCase() !== "zespół organizacyjny",
+								)
+								.map((clubName) => (
+									<option key={clubName} value={clubName}>
+										{clubName}
+									</option>
+								))}
+						</select>
+					</div>
+				)}
 			</div>
 
 			<form className={styles.form} onSubmit={(e) => e.preventDefault()}>
@@ -425,8 +600,9 @@ export default function SubmitResolution() {
 				<div className={styles.field}>
 					<span className={styles.label}>Plik PDF</span>
 					<label
-						className={`${styles.drop} ${fileName ? styles.dropActive : ""} ${isDragging ? styles.dropDragging : ""
-							} ${disabled ? styles.dropDisabled : ""}`}
+						className={`${styles.drop} ${fileName ? styles.dropActive : ""} ${
+							isDragging ? styles.dropDragging : ""
+						} ${disabled ? styles.dropDisabled : ""}`}
 						onDragOver={handleDragOver}
 						onDragLeave={handleDragLeave}
 						onDrop={handleDrop}
@@ -599,11 +775,11 @@ export default function SubmitResolution() {
 														const normalizedLine =
 															typeof line === "string"
 																? {
-																	marker: null,
-																	text: line,
-																	level: 1,
-																	type: "paragraph",
-																}
+																		marker: null,
+																		text: line,
+																		level: 1,
+																		type: "paragraph",
+																	}
 																: line;
 
 														const indent = "  ".repeat(

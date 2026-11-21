@@ -39,11 +39,73 @@ function pluralize(n, one, few, many) {
 	return many;
 }
 
+const NON_CLUB_VALUES = new Set([
+	"niezrzeszony",
+	"niezrzeszona",
+	"brak",
+	"osobista",
+]);
+
+function isClubResolution(resolution) {
+	if (resolution?.type === "personal") return false;
+	if (resolution?.type === "club" || resolution?.isClubResolution === true) {
+		return true;
+	}
+	const clubName = (resolution?.club || resolution?.party || "").trim();
+	if (!clubName) return false;
+	return !NON_CLUB_VALUES.has(clubName.toLowerCase());
+}
+
+function getClubLabel(resolution) {
+	if (!isClubResolution(resolution)) return null;
+	const clubName = (resolution?.club || resolution?.party || "").trim();
+	return clubName && !NON_CLUB_VALUES.has(clubName.toLowerCase())
+		? `Uchwała klubowa · ${clubName}`
+		: "Uchwała klubowa";
+}
+
+function getAuthorClub(
+	resolution,
+	usersById = new Map(),
+	usersByName = new Map(),
+) {
+	const direct =
+		resolution?.authorClub ||
+		resolution?.author?.club ||
+		resolution?.author?.party ||
+		resolution?.club ||
+		resolution?.party ||
+		"";
+	const cleanedDirect = String(direct).trim();
+	if (cleanedDirect && !NON_CLUB_VALUES.has(cleanedDirect.toLowerCase())) {
+		return cleanedDirect;
+	}
+
+	const fromId =
+		resolution?.authorId != null ? usersById.get(resolution.authorId) : null;
+	const fromName = resolution?.author
+		? usersByName.get(String(resolution.author).trim().toLowerCase())
+		: null;
+	const fallback = (
+		fromId?.club ||
+		fromId?.party ||
+		fromName?.club ||
+		fromName?.party ||
+		""
+	).trim();
+
+	if (!fallback || NON_CLUB_VALUES.has(fallback.toLowerCase())) {
+		return null;
+	}
+	return fallback;
+}
+
 export default function Resolutions() {
 	const location = useLocation();
 
 	const [resolutions, setResolutions] = useState([]);
 	const [sessions, setSessions] = useState([]);
+	const [users, setUsers] = useState([]);
 	const [selectedSessionId, setSelectedSessionId] = useState("all");
 	const [statusFilter, setStatusFilter] = useState("all");
 	const [search, setSearch] = useState("");
@@ -81,6 +143,20 @@ export default function Resolutions() {
 						? resolutionsData
 						: (resolutionsData.resolutions ?? []),
 				);
+
+				try {
+					const usersRes = await fetch("/api/users", {
+						headers: authHeaders,
+					});
+					if (usersRes.ok) {
+						const usersData = await usersRes.json();
+						setUsers(
+							Array.isArray(usersData) ? usersData : (usersData.users ?? []),
+						);
+					}
+				} catch {
+					// ignorujemy, gdy endpoint użytkowników jest niedostępny
+				}
 			} catch (err) {
 				setError(err.message);
 			} finally {
@@ -110,6 +186,16 @@ export default function Resolutions() {
 		return sessionNameById.get(sessionId) ?? "Nieznane posiedzenie";
 	};
 
+	const { usersById, usersByName } = useMemo(() => {
+		const byId = new Map();
+		const byName = new Map();
+		users.forEach((u) => {
+			if (u?.id != null) byId.set(u.id, u);
+			if (u?.name) byName.set(String(u.name).trim().toLowerCase(), u);
+		});
+		return { usersById: byId, usersByName: byName };
+	}, [users]);
+
 	const statusCounts = useMemo(() => {
 		const acc = {
 			all: resolutions.length,
@@ -137,8 +223,9 @@ export default function Resolutions() {
 				return false;
 			}
 			if (q) {
+				const authorClub = getAuthorClub(r, usersById, usersByName) ?? "";
 				const hay =
-					`${r.title ?? ""} ${r.author ?? ""} ${r.party ?? ""}`.toLowerCase();
+					`${r.title ?? ""} ${r.author ?? ""} ${authorClub} ${r.party ?? ""} ${r.club ?? ""}`.toLowerCase();
 				if (!hay.includes(q)) return false;
 			}
 			return true;
@@ -159,7 +246,15 @@ export default function Resolutions() {
 		});
 
 		return sorted;
-	}, [resolutions, selectedSessionId, statusFilter, search, sortBy]);
+	}, [
+		resolutions,
+		selectedSessionId,
+		statusFilter,
+		search,
+		sortBy,
+		usersById,
+		usersByName,
+	]);
 
 	// Grupowanie po posiedzeniu (zachowuje kolejność posortowaną)
 	const grouped = useMemo(() => {
@@ -301,90 +396,98 @@ export default function Resolutions() {
 							</header>
 
 							<ul className={styles.list}>
-								{items.map((resolution) => (
-									<li
-										key={resolution.id}
-										className={`${styles.item} ${
-											styles[`item--${resolution.status}`] ?? ""
-										}`}
-									>
-										<div className={styles.itemMain}>
-											<div className={styles.itemMeta}>
-												{resolution.party && (
-													<span className={styles.itemClub}>
-														{resolution.party}
+								{items.map((resolution) => {
+									const clubBadge = getClubLabel(resolution);
+									const authorClub = getAuthorClub(
+										resolution,
+										usersById,
+										usersByName,
+									);
+
+									return (
+										<li
+											key={resolution.id}
+											className={`${styles.item} ${
+												styles[`item--${resolution.status}`] ?? ""
+											}`}
+										>
+											<div className={styles.itemMain}>
+												<div className={styles.itemMeta}>
+													{clubBadge && (
+														<span className={styles.itemClub}>{clubBadge}</span>
+													)}
+													<span className={styles.itemSession}>
+														{getSessionName(resolution.sessionId)}
 													</span>
-												)}
-												<span className={styles.itemSession}>
-													{getSessionName(resolution.sessionId)}
-												</span>
+												</div>
+
+												<Link
+													to={`/${resolution.slug}`}
+													className={styles.itemTitle}
+													onClick={() => {
+														sessionStorage.setItem(
+															"resolutionsScroll",
+															window.scrollY.toString(),
+														);
+													}}
+												>
+													{resolution.title}
+												</Link>
+
+												<p className={styles.itemDates}>
+													{resolution.author && (
+														<span>
+															dodana przez <strong>{resolution.author}</strong>
+															{authorClub && <span> ({authorClub})</span>}
+														</span>
+													)}
+													{resolution.createdAt && (
+														<span>· {formatDate(resolution.createdAt)}</span>
+													)}
+													{typeof resolution.signatures === "number" && (
+														<span>
+															· {resolution.signatures}{" "}
+															{pluralize(
+																resolution.signatures,
+																"podpis",
+																"podpisy",
+																"podpisów",
+															)}
+														</span>
+													)}
+												</p>
 											</div>
 
-											<Link
-												to={`/${resolution.slug}`}
-												className={styles.itemTitle}
-												onClick={() => {
-													sessionStorage.setItem(
-														"resolutionsScroll",
-														window.scrollY.toString(),
-													);
-												}}
-											>
-												{resolution.title}
-											</Link>
-
-											<p className={styles.itemDates}>
-												{resolution.author && (
-													<span>
-														Autor: <strong>{resolution.author}</strong>
-													</span>
-												)}
-												{resolution.createdAt && (
-													<span>· {formatDate(resolution.createdAt)}</span>
-												)}
-												{typeof resolution.signatures === "number" && (
-													<span>
-														· {resolution.signatures}{" "}
-														{pluralize(
-															resolution.signatures,
-															"podpis",
-															"podpisy",
-															"podpisów",
-														)}
-													</span>
-												)}
-											</p>
-										</div>
-
-										<div className={styles.itemSide}>
-											<StatusPill status={resolution.status} />
-											<Link
-												to={`/${resolution.slug}`}
-												className={styles.itemBtn}
-												onClick={() => {
-													sessionStorage.setItem(
-														"resolutionsScroll",
-														window.scrollY.toString(),
-													);
-												}}
-											>
-												Przeczytaj
-												<svg
-													width="14"
-													height="14"
-													viewBox="0 0 24 24"
-													fill="none"
-													stroke="currentColor"
-													strokeWidth="2"
-													aria-hidden="true"
+											<div className={styles.itemSide}>
+												<StatusPill status={resolution.status} />
+												<Link
+													to={`/${resolution.slug}`}
+													className={styles.itemBtn}
+													onClick={() => {
+														sessionStorage.setItem(
+															"resolutionsScroll",
+															window.scrollY.toString(),
+														);
+													}}
 												>
-													<path d="M5 12h14" />
-													<path d="m13 6 6 6-6 6" />
-												</svg>
-											</Link>
-										</div>
-									</li>
-								))}
+													Przeczytaj
+													<svg
+														width="14"
+														height="14"
+														viewBox="0 0 24 24"
+														fill="none"
+														stroke="currentColor"
+														strokeWidth="2"
+														aria-hidden="true"
+													>
+														<path d="M5 12h14" />
+														<path d="m13 6 6 6-6 6" />
+													</svg>
+												</Link>
+											</div>
+										</li>
+									);
+								})}
 							</ul>
 						</section>
 					))}

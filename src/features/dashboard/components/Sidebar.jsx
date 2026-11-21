@@ -6,6 +6,7 @@ import {
 	FileText,
 	FilePlus2,
 	ShieldCheck,
+	ClipboardCheck,
 	LayoutDashboard,
 	Settings2,
 	LogOut,
@@ -16,7 +17,7 @@ import styles from "./Sidebar.module.css";
 import mainLogo from "../../../assets/main-logo.png";
 
 export default function Sidebar({ mobileOpen = false, onClose }) {
-	const { user, isAdmin } = useAuth();
+	const { user, isAdmin, logout } = useAuth();
 	const navigate = useNavigate();
 
 	const canCoordinate =
@@ -36,6 +37,11 @@ export default function Sidebar({ mobileOpen = false, onClose }) {
 						label: "Administrator",
 						icon: ShieldCheck,
 					},
+					{
+						to: "/frekwencja",
+						label: "Frekwencja",
+						icon: ClipboardCheck,
+					},
 				]
 			: []),
 		...(canCoordinate
@@ -50,9 +56,7 @@ export default function Sidebar({ mobileOpen = false, onClose }) {
 	];
 
 	const handleLogout = () => {
-		localStorage.removeItem("token");
-		localStorage.removeItem("tokenExpiresAt");
-		localStorage.removeItem("user");
+		logout();
 		navigate("/zaloguj", { replace: true });
 	};
 

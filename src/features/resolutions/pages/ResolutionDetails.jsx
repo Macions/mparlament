@@ -28,6 +28,32 @@ const STATUS_TONE = {
 	withdrawn: "neutral",
 };
 
+const NON_CLUB_VALUES = new Set([
+	"niezrzeszony",
+	"niezrzeszona",
+	"brak",
+	"osobista",
+]);
+
+function isClubResolution(resolution) {
+	if (!resolution) return false;
+	if (resolution.type === "personal") return false;
+	if (resolution.type === "club" || resolution.isClubResolution === true) {
+		return true;
+	}
+	const clubName = (resolution.club || resolution.party || "").trim();
+	if (!clubName) return false;
+	return !NON_CLUB_VALUES.has(clubName.toLowerCase());
+}
+
+function getClubBadgeLabel(resolution) {
+	if (!isClubResolution(resolution)) return null;
+	const clubName = (resolution.club || resolution.party || "").trim();
+	return clubName && !NON_CLUB_VALUES.has(clubName.toLowerCase())
+		? `Uchwała klubowa · ${clubName}`
+		: "Uchwała klubowa";
+}
+
 function StatusPill({ status }) {
 	const tone = STATUS_TONE[status] ?? "neutral";
 	return (
@@ -77,12 +103,6 @@ function parseTarget(raw) {
 	}
 }
 
-/**
- * Normalizuje `target` poprawek do jednego klucza.
- * NIE używamy changes[0].articleId jako fallbacku — to zawsze artykuł,
- * nawet dla punktu, i maskowało błąd (poprawki do punktów lądowały
- * przy całym artykule).
- */
 function normalizeTargetKey(target) {
 	if (!target) return "general";
 	if (target.section_id) return String(target.section_id);
@@ -115,10 +135,32 @@ export default function ResolutionDetails() {
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState(null);
 
+	const [clubToggleOpen, setClubToggleOpen] = useState(false);
+	const [clubToggleSaving, setClubToggleSaving] = useState(false);
+	const [clubToggleError, setClubToggleError] = useState(null);
+	const [clubsList, setClubsList] = useState([]);
+	const [selectedClub, setSelectedClub] = useState("");
+
 	const [panelContext, setPanelContext] = useState(null);
 
 	useEffect(() => {
 		window.scrollTo({ top: 0, behavior: "instant" });
+	}, []);
+
+	useEffect(() => {
+		const token = localStorage.getItem("token");
+		const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+		fetch("/api/clubs", { headers: authHeaders })
+			.then((r) => (r.ok ? r.json() : null))
+			.then((d) => {
+				const raw = Array.isArray(d) ? d : (d?.clubs ?? []);
+				const filtered = raw.filter(
+					(c) =>
+						(c?.name ?? "").trim().toLowerCase() !== "zespół organizacyjny",
+				);
+				setClubsList(filtered);
+			})
+			.catch(() => {});
 	}, []);
 
 	useEffect(() => {
@@ -252,6 +294,62 @@ export default function ResolutionDetails() {
 			await fetchResolution();
 		} catch (error) {
 			setErrorMessage(error.message);
+		}
+	};
+
+	const currentIsClub = isClubResolution(resolution);
+
+	const openClubToggle = () => {
+		const initialClub =
+			resolution?.club ||
+			(currentIsClub ? resolution?.party : "") ||
+			currentUser?.club ||
+			clubsList[0]?.name ||
+			"";
+		setSelectedClub(initialClub);
+		setClubToggleError(null);
+		setClubToggleOpen(true);
+	};
+
+	const handleToggleClubStatus = async (nextIsClub) => {
+		setClubToggleSaving(true);
+		setClubToggleError(null);
+		try {
+			const token = localStorage.getItem("token");
+			const clubToSend = nextIsClub
+				? (selectedClub || currentUser?.club || clubsList[0]?.name || "").trim()
+				: null;
+
+			if (nextIsClub && !clubToSend) {
+				throw new Error("Wybierz klub dla uchwały klubowej.");
+			}
+
+			const res = await fetch(`/api/resolutions/${resolution.id}/club`, {
+				method: "PATCH",
+				headers: {
+					"Content-Type": "application/json",
+					Authorization: `Bearer ${token}`,
+				},
+				body: JSON.stringify({
+					isClubResolution: nextIsClub,
+					type: nextIsClub ? "club" : "personal",
+					club: clubToSend,
+				}),
+			});
+
+			if (!res.ok) {
+				const data = await res.json().catch(() => ({}));
+				throw new Error(
+					data.message || "Nie udało się zmienić statusu klubowego uchwały",
+				);
+			}
+
+			setClubToggleOpen(false);
+			await fetchResolution();
+		} catch (err) {
+			setClubToggleError(err.message);
+		} finally {
+			setClubToggleSaving(false);
 		}
 	};
 
@@ -472,6 +570,7 @@ export default function ResolutionDetails() {
 	const isAdminOrCoordinator =
 		userRole === "admin" || userRole === "coordinator";
 	const isAdmin = userRole === "admin";
+	const clubBadgeLabel = getClubBadgeLabel(resolution);
 
 	const panelAmendments = panelContext
 		? (amendmentsByKey.get(
@@ -498,8 +597,8 @@ export default function ResolutionDetails() {
 			<header className={styles.header}>
 				<div className={styles.headerMeta}>
 					<StatusPill status={resolution.status} />
-					{resolution.party && (
-						<span className={styles.headerParty}>{resolution.party}</span>
+					{clubBadgeLabel && (
+						<span className={styles.headerParty}>{clubBadgeLabel}</span>
 					)}
 				</div>
 
@@ -515,7 +614,7 @@ export default function ResolutionDetails() {
 				)}
 
 				<p className={styles.byline}>
-					Autor: <strong>{resolution.author}</strong>
+					Dodana przez <strong>{resolution.author}</strong>
 					{resolution.createdAt && (
 						<span> · {formatDate(resolution.createdAt)}</span>
 					)}
@@ -1043,6 +1142,17 @@ export default function ResolutionDetails() {
 							</button>
 						)}
 
+						{/* Autor może zmienić wyłącznie to, czy uchwała jest klubowa */}
+						{currentUser?.isAuthor && (
+							<button
+								type="button"
+								className={styles.btnOutline}
+								onClick={openClubToggle}
+							>
+								{currentIsClub ? "Zmień na nieklubową" : "Oznacz jako klubową"}
+							</button>
+						)}
+
 						{/* Autor może wycofać uchwałę, dopóki jest pending */}
 						{currentUser?.isAuthor && resolution.status === "pending" && (
 							<button
@@ -1080,6 +1190,76 @@ export default function ResolutionDetails() {
 					</>
 				)}
 			</section>
+
+			{clubToggleOpen && currentUser?.isAuthor && (
+				<section className={styles.editorSection}>
+					<h3 className={styles.contentTitle}>Status klubowy uchwały</h3>
+					<p className={styles.muted}>
+						Obecnie:{" "}
+						<strong>
+							{currentIsClub
+								? `Uchwała klubowa${
+										resolution.club || resolution.party
+											? ` (${resolution.club || resolution.party})`
+											: ""
+									}`
+								: "Uchwała osobista / nieklubowa"}
+						</strong>
+					</p>
+
+					{!currentIsClub && (
+						<label className={styles.field}>
+							<span className={styles.fieldLabel}>Klub</span>
+							<select
+								className={styles.select}
+								value={selectedClub}
+								onChange={(e) => setSelectedClub(e.target.value)}
+							>
+								{clubsList.map((c) => (
+									<option key={c.id ?? c.name} value={c.name}>
+										{c.name}
+									</option>
+								))}
+							</select>
+						</label>
+					)}
+
+					<div className={styles.actions}>
+						{currentIsClub ? (
+							<button
+								type="button"
+								className={styles.btnPrimary}
+								disabled={clubToggleSaving}
+								onClick={() => handleToggleClubStatus(false)}
+							>
+								{clubToggleSaving
+									? "Zapisywanie…"
+									: "Zmień na nieklubową (osobistą)"}
+							</button>
+						) : (
+							<button
+								type="button"
+								className={styles.btnPrimary}
+								disabled={clubToggleSaving}
+								onClick={() => handleToggleClubStatus(true)}
+							>
+								{clubToggleSaving ? "Zapisywanie…" : "Zmień na klubową"}
+							</button>
+						)}
+
+						<button
+							type="button"
+							className={styles.btnGhost}
+							disabled={clubToggleSaving}
+							onClick={() => setClubToggleOpen(false)}
+						>
+							Anuluj
+						</button>
+					</div>
+
+					{clubToggleError && <p className={styles.error}>{clubToggleError}</p>}
+				</section>
+			)}
 
 			<AmendmentPanel
 				open={panelContext !== null}
@@ -1140,13 +1320,14 @@ export default function ResolutionDetails() {
 					<div className={styles.modalOverlay}>
 						<div className={styles.modal}>
 							<h2 className={styles.modalTitle}>
-								{actionType === "sign" ? "Podpisać uchwałę?" : "Usunąć podpis?"}
+								{actionType === "sign"
+									? "Potwierdź podpis"
+									: "Usuń swój podpis"}
 							</h2>
-							{errorMessage && <p className={styles.error}>{errorMessage}</p>}
 							<p className={styles.modalText}>
 								{actionType === "sign"
 									? "Czy na pewno chcesz podpisać tę uchwałę?"
-									: "Czy na pewno chcesz usunąć swój podpis?"}
+									: "Czy na pewno chcesz wycofać swój podpis pod tą uchwałą?"}
 							</p>
 							<div className={styles.modalActions}>
 								<button
@@ -1154,7 +1335,7 @@ export default function ResolutionDetails() {
 									className={styles.btnPrimary}
 									onClick={handleSignatureAction}
 								>
-									Potwierdź
+									Tak, potwierdzam
 								</button>
 								<button
 									type="button"
@@ -1174,16 +1355,14 @@ export default function ResolutionDetails() {
 					<div className={styles.modalOverlay}>
 						<div className={styles.modal}>
 							<h2 className={styles.modalTitle}>Wycofać uchwałę?</h2>
-							{errorMessage && <p className={styles.error}>{errorMessage}</p>}
 							<p className={styles.modalText}>
-								Czy na pewno chcesz wycofać uchwałę{" "}
-								<strong>„{resolution.title}”</strong>? Zmieni to jej status na
-								„Wycofana”.
+								Uchwała otrzyma status „Wycofana”. Tej operacji nie można
+								cofnąć.
 							</p>
 							<div className={styles.modalActions}>
 								<button
 									type="button"
-									className={styles.btnOutline}
+									className={styles.btnPrimary}
 									onClick={handleWithdrawResolution}
 								>
 									Tak, wycofaj
@@ -1206,11 +1385,8 @@ export default function ResolutionDetails() {
 					<div className={styles.modalOverlay}>
 						<div className={styles.modal}>
 							<h2 className={styles.modalTitle}>Usunąć uchwałę?</h2>
-							{errorMessage && <p className={styles.error}>{errorMessage}</p>}
 							<p className={styles.modalText}>
-								Czy na pewno chcesz usunąć uchwałę{" "}
-								<strong>„{resolution.title}”</strong>? Tej operacji nie można
-								cofnąć.
+								Ta operacja trwale usunie uchwałę wraz z podpisami i poprawkami.
 							</p>
 							<div className={styles.modalActions}>
 								<button

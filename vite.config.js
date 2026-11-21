@@ -7,17 +7,17 @@ export default defineConfig({
 	server: {
 		proxy: {
 			"/api": {
-				target: "http://127.0.0.1:14001",
+				target: "http://127.0.0.1:4001",
 				changeOrigin: true,
 				timeout: 120000,
 			},
 			"/socket.io": {
-				target: "http://127.0.0.1:14001",
+				target: "http://127.0.0.1:4001",
 				ws: true,
 				changeOrigin: true,
 			},
 			"/uploads": {
-				target: "http://127.0.0.1:14001",
+				target: "http://127.0.0.1:4001",
 				changeOrigin: true,
 			},
 		},

@@ -1,6 +1,7 @@
 // src/features/authentication/pages/Login.jsx
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "../../auth/AuthContext";
 import styles from "./Login.module.css";
 import fullLogo from "../../../assets/full_logo.png";
 
@@ -16,24 +17,13 @@ export default function Login() {
 	const [loading, setLoading] = useState(false);
 	const navigate = useNavigate();
 
-	// ✅ NOWY — tylko raz przy montowaniu
-	useEffect(() => {
-		const token = localStorage.getItem("token");
-		const expiresAt = Number(localStorage.getItem("tokenExpiresAt") || 0);
-		if (!token) {
-			localStorage.removeItem("user");
-			return;
-		}
-		if (expiresAt && Date.now() > expiresAt) {
-			localStorage.removeItem("token");
-			localStorage.removeItem("tokenExpiresAt");
-			localStorage.removeItem("user");
-			return;
-		}
-		navigate("/panel", { replace: true });
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, []); // ← PUSTE deps — sprawdzenie tylko raz przy montowaniu
+	const { user, loading: authLoading, setUser } = useAuth();
 
+	useEffect(() => {
+		if (!authLoading && user) {
+			navigate("/panel", { replace: true });
+		}
+	}, [authLoading, user, navigate]);
 	const reset = () => {
 		setError("");
 		setInfo("");
@@ -63,7 +53,8 @@ export default function Login() {
 				String(Date.now() + 10 * 60 * 60 * 1000),
 			);
 			localStorage.setItem("user", JSON.stringify(data.user));
-			navigate("/panel");
+			setUser(data.user);
+			navigate("/panel", { replace: true });
 		} catch (err) {
 			setError(err.message);
 		} finally {

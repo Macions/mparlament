@@ -2,6 +2,7 @@ import { Routes, Route } from "react-router-dom";
 
 import Home from "../features/home/pages/Home";
 import ProtectedRoute from "./ProtectedRoute";
+import AdminRoute from "./AdminRoute";
 
 import SessionDetails from "../features/meetings/pages/SessionDetails";
 
@@ -11,8 +12,8 @@ import FinalizeResolution from "../features/resolutions/pages/FinalizeResolution
 
 import Dashboard from "../features/dashboard/pages/Dashboard";
 
-import AdminRoute from "./AdminRoute";
 import Coordination from "../features/coordination/pages/Coordination";
+import Attendance from "../features/attendance/Attendance";
 
 import Resolutions from "../features/resolutions/pages/Resolutions";
 import ResolutionDetails from "../features/resolutions/pages/ResolutionDetails";
@@ -72,6 +73,11 @@ export default function AppRoutes() {
 				<Route path="/uchwaly" element={<Resolutions />} />
 				<Route path="/zloz-uchwale" element={<SubmitResolution />} />
 
+				<Route element={<AdminRoute />}>
+					<Route path="/frekwencja" element={<Attendance />} />
+					<Route path="/koordynacja" element={<Coordination />} />
+				</Route>
+
 				<Route path="/:slug" element={<ResolutionDetails />} />
 				<Route path="/:slug/poprawki" element={<AmendmentsPage />} />
 				<Route path="/:slug/dodaj-poprawke" element={<AddAmendment />} />
@@ -92,9 +98,6 @@ export default function AppRoutes() {
 
 				<Route path="/glosowanie/:id/edytuj" element={<EditVoting />} />
 				<Route path="/glosowanie/:id/live" element={<LiveVoting />} />
-				<Route element={<AdminRoute />}>
-					<Route path="/koordynacja" element={<Coordination />} />
-				</Route>
 			</Route>
 		</Routes>
 	);
