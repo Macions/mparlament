@@ -5,6 +5,7 @@ import {
 	Vote,
 	FileText,
 	FilePlus2,
+	Users,
 	ShieldCheck,
 	ClipboardCheck,
 	LayoutDashboard,
@@ -30,28 +31,29 @@ export default function Sidebar({ mobileOpen = false, onClose }) {
 		{ to: "/glosowania", label: "Głosowania", icon: Vote },
 		{ to: "/uchwaly", label: "Uchwały", icon: FileText },
 		{ to: "/zloz-uchwale", label: "Nowa uchwała", icon: FilePlus2 },
+		{ to: "/parlamentarzysci", label: "Parlamentarzyści", icon: Users },
 		...(isAdmin
 			? [
-					{
-						to: "/finalizuj-uchwale",
-						label: "Administrator",
-						icon: ShieldCheck,
-					},
-					{
-						to: "/frekwencja",
-						label: "Frekwencja",
-						icon: ClipboardCheck,
-					},
-				]
+				{
+					to: "/finalizuj-uchwale",
+					label: "Administrator",
+					icon: ShieldCheck,
+				},
+				{
+					to: "/frekwencja",
+					label: "Frekwencja",
+					icon: ClipboardCheck,
+				},
+			]
 			: []),
 		...(canCoordinate
 			? [
-					{
-						to: "/koordynacja",
-						label: "Koordynacja",
-						icon: Settings2,
-					},
-				]
+				{
+					to: "/koordynacja",
+					label: "Koordynacja",
+					icon: Settings2,
+				},
+			]
 			: []),
 	];
 

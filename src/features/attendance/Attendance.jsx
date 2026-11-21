@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import styles from "./attendance.module.css";
 
 const STATUS_OPTIONS = [
@@ -7,6 +8,8 @@ const STATUS_OPTIONS = [
 	{ value: "excused", label: "Usprawiedliwiony" },
 	{ value: "absent", label: "Nieobecny" },
 ];
+
+const AUTO_SAVE_INTERVAL_MS = 5000;
 
 const isOrganizingTeam = (clubName) =>
 	String(clubName || "")
@@ -22,6 +25,7 @@ export default function Attendance() {
 	const [loadingSessions, setLoadingSessions] = useState(false);
 	const [loadingAttendance, setLoadingAttendance] = useState(false);
 	const [saving, setSaving] = useState(false);
+	const [autoSaving, setAutoSaving] = useState(false);
 	const [error, setError] = useState("");
 	const [notice, setNotice] = useState("");
 	const [dirtyIds, setDirtyIds] = useState(() => new Set());
@@ -149,6 +153,12 @@ export default function Attendance() {
 		}
 	}, [selectedSessionId, loadAttendance]);
 
+	useEffect(() => {
+		if (!notice) return;
+		const timer = setTimeout(() => setNotice(""), 4000);
+		return () => clearTimeout(timer);
+	}, [notice]);
+
 	const markDirty = (userId) => {
 		setDirtyIds((prev) => {
 			const next = new Set(prev);
@@ -158,7 +168,6 @@ export default function Attendance() {
 	};
 
 	const handleStatusChange = (userId, nextStatus) => {
-		setNotice("");
 		setRows((prev) =>
 			prev.map((row) =>
 				row.userId === userId ? { ...row, status: nextStatus } : row,
@@ -168,7 +177,6 @@ export default function Attendance() {
 	};
 
 	const handleNoteChange = (userId, nextNote) => {
-		setNotice("");
 		setRows((prev) =>
 			prev.map((row) =>
 				row.userId === userId ? { ...row, note: nextNote } : row,
@@ -210,7 +218,6 @@ export default function Attendance() {
 	const handleBulkStatusForVisible = (status) => {
 		if (visibleRows.length === 0) return;
 		const targetIds = new Set(visibleRows.map((r) => r.userId));
-		setNotice("");
 		setRows((prev) =>
 			prev.map((row) => (targetIds.has(row.userId) ? { ...row, status } : row)),
 		);
@@ -235,53 +242,148 @@ export default function Attendance() {
 		);
 	}, [groupRows]);
 
-	const handleSave = async (e) => {
+	const saveAttendance = useCallback(
+		async ({ isAuto = false } = {}) => {
+			if (!selectedSessionId || rows.length === 0) return;
+			if (saving || autoSaving || loadingAttendance) return;
+
+			const idsSnapshot = new Set(dirtyIds);
+			const changedCount = idsSnapshot.size;
+
+			if (isAuto) {
+				setAutoSaving(true);
+			} else {
+				setSaving(true);
+				setNotice("");
+			}
+			setError("");
+
+			try {
+				const payload = {
+					sessionId: Number(selectedSessionId),
+					records: rows.map((row) => ({
+						userId: row.userId,
+						status: row.status,
+						note: row.note ?? "",
+					})),
+				};
+
+				const res = await fetch("/api/attendance", {
+					method: "PUT",
+					headers: authHeaders,
+					body: JSON.stringify(payload),
+				});
+
+				if (res.status === 401) {
+					throw new Error(
+						"Sesja wygasła lub brak autoryzacji (401). Zaloguj się ponownie.",
+					);
+				}
+				if (res.status === 403) {
+					throw new Error("Brak uprawnień administratora (403).");
+				}
+				if (!res.ok) {
+					const data = await res.json().catch(() => ({}));
+					throw new Error(
+						data.message || `Błąd zapisu frekwencji (${res.status}).`,
+					);
+				}
+
+				setDirtyIds((prev) => {
+					const next = new Set(prev);
+					idsSnapshot.forEach((id) => next.delete(id));
+					return next;
+				});
+
+				const timeStr = new Date().toLocaleTimeString("pl-PL", {
+					hour: "2-digit",
+					minute: "2-digit",
+					second: "2-digit",
+				});
+
+				if (isAuto) {
+					setNotice(
+						`Zapisano automatycznie o ${timeStr} (${changedCount} ${changedCount === 1
+							? "zmiana"
+							: changedCount < 5
+								? "zmiany"
+								: "zmian"
+						})`,
+					);
+				} else {
+					setNotice(`Zapisano zmiany (${timeStr})`);
+				}
+			} catch (err) {
+				setError(
+					isAuto
+						? `Autozapis nie powiódł się: ${err.message || "błąd połączenia"}`
+						: err.message || "Nie udało się zapisać frekwencji.",
+				);
+			} finally {
+				if (isAuto) {
+					setAutoSaving(false);
+				} else {
+					setSaving(false);
+				}
+			}
+		},
+		[
+			selectedSessionId,
+			rows,
+			dirtyIds,
+			saving,
+			autoSaving,
+			loadingAttendance,
+			authHeaders,
+		],
+	);
+
+	const autoSaveStateRef = useRef({
+		dirtyCount: 0,
+		canSave: false,
+		saveAttendance,
+	});
+
+	useEffect(() => {
+		autoSaveStateRef.current = {
+			dirtyCount: dirtyIds.size,
+			canSave:
+				Boolean(selectedSessionId) &&
+				rows.length > 0 &&
+				!saving &&
+				!autoSaving &&
+				!loadingAttendance,
+			saveAttendance,
+		};
+	}, [
+		dirtyIds.size,
+		selectedSessionId,
+		rows.length,
+		saving,
+		autoSaving,
+		loadingAttendance,
+		saveAttendance,
+	]);
+
+	useEffect(() => {
+		const intervalId = setInterval(() => {
+			const { dirtyCount, canSave, saveAttendance: runSave } =
+				autoSaveStateRef.current;
+			if (dirtyCount > 0 && canSave) {
+				runSave({ isAuto: true });
+			}
+		}, AUTO_SAVE_INTERVAL_MS);
+
+		return () => clearInterval(intervalId);
+	}, []);
+
+	const handleSave = (e) => {
 		e.preventDefault();
-		if (!selectedSessionId) return;
-
-		setSaving(true);
-		setError("");
-		setNotice("");
-
-		try {
-			const payload = {
-				sessionId: Number(selectedSessionId),
-				records: rows.map((row) => ({
-					userId: row.userId,
-					status: row.status,
-					note: row.note ?? "",
-				})),
-			};
-
-			const res = await fetch("/api/attendance", {
-				method: "PUT",
-				headers: authHeaders,
-				body: JSON.stringify(payload),
-			});
-
-			if (res.status === 401) {
-				throw new Error(
-					"Sesja wygasła lub brak autoryzacji (401). Zaloguj się ponownie.",
-				);
-			}
-			if (res.status === 403) {
-				throw new Error("Brak uprawnień administratora (403).");
-			}
-			if (!res.ok) {
-				const data = await res.json().catch(() => ({}));
-				throw new Error(
-					data.message || `Błąd zapisu frekwencji (${res.status}).`,
-				);
-			}
-
-			setDirtyIds(new Set());
-			setNotice("Zapisano zmiany we frekwencji dla wybranego posiedzenia.");
-		} catch (err) {
-			setError(err.message || "Nie udało się zapisać frekwencji.");
-		} finally {
-			setSaving(false);
-		}
+		saveAttendance({ isAuto: false });
 	};
+
+	const isBusy = saving || autoSaving;
+	const showToast = Boolean(error || notice || autoSaving || dirtyIds.size > 0);
 
 	return (
 		<div className={styles.page}>
@@ -296,7 +398,7 @@ export default function Attendance() {
 					className={styles.btnPrimary}
 					onClick={handleSave}
 					disabled={
-						saving ||
+						isBusy ||
 						loadingAttendance ||
 						!selectedSessionId ||
 						rows.length === 0
@@ -377,7 +479,7 @@ export default function Attendance() {
 					type="button"
 					className={styles.btnGhost}
 					onClick={() => loadAttendance(selectedSessionId)}
-					disabled={loadingAttendance || !selectedSessionId}
+					disabled={loadingAttendance || isBusy || !selectedSessionId}
 				>
 					Odśwież listę
 				</button>
@@ -402,18 +504,6 @@ export default function Attendance() {
 				</div>
 			</div>
 
-			{error && (
-				<div className={styles.error} role="alert">
-					{error}
-				</div>
-			)}
-
-			{notice && (
-				<div className={styles.notice} role="status">
-					{notice}
-				</div>
-			)}
-
 			<div className={styles.summary}>
 				<span>
 					Łącznie w zakładce: <strong>{stats.total}</strong>
@@ -430,11 +520,6 @@ export default function Attendance() {
 				<span>
 					Nieobecni: <strong>{stats.absent}</strong>
 				</span>
-				{dirtyIds.size > 0 && (
-					<span>
-						Niezapisane zmiany: <strong>{dirtyIds.size}</strong>
-					</span>
-				)}
 			</div>
 
 			{loadingAttendance ? (
@@ -510,7 +595,7 @@ export default function Attendance() {
 					className={styles.btnPrimary}
 					onClick={handleSave}
 					disabled={
-						saving ||
+						isBusy ||
 						loadingAttendance ||
 						!selectedSessionId ||
 						rows.length === 0
@@ -519,6 +604,100 @@ export default function Attendance() {
 					{saving ? "Zapisywanie..." : "Zapisz frekwencję"}
 				</button>
 			</div>
+
+			{showToast &&
+				createPortal(
+					<div
+						className={styles.toastContainer}
+						style={{
+							position: "fixed",
+							bottom: "24px",
+							right: "24px",
+							zIndex: 99999,
+							display: "flex",
+							flexDirection: "column",
+							gap: "8px",
+							maxWidth: "360px",
+							pointerEvents: "none",
+						}}
+						aria-live="polite"
+					>
+						{error && (
+							<div
+								className={`${styles.toast} ${styles.toastError}`}
+								style={{
+									padding: "10px 14px",
+									borderRadius: "10px",
+									fontSize: "0.875rem",
+									fontWeight: 500,
+									background: "#7f1d1d",
+									color: "#fee2e2",
+									border: "1px solid #f87171",
+									boxShadow: "0 8px 24px rgba(0, 0, 0, 0.35)",
+								}}
+								role="alert"
+							>
+								{error}
+							</div>
+						)}
+
+						{notice && (
+							<div
+								className={`${styles.toast} ${styles.toastNotice}`}
+								style={{
+									padding: "10px 14px",
+									borderRadius: "10px",
+									fontSize: "0.875rem",
+									fontWeight: 500,
+									background: "#14532d",
+									color: "#dcfce7",
+									border: "1px solid #4ade80",
+									boxShadow: "0 8px 24px rgba(0, 0, 0, 0.35)",
+								}}
+								role="status"
+							>
+								{notice}
+							</div>
+						)}
+
+						{autoSaving ? (
+							<div
+								className={`${styles.toast} ${styles.toastPending}`}
+								style={{
+									padding: "10px 14px",
+									borderRadius: "10px",
+									fontSize: "0.875rem",
+									fontWeight: 500,
+									background: "#1e293b",
+									color: "#f8fafc",
+									border: "1px solid #64748b",
+									boxShadow: "0 8px 24px rgba(0, 0, 0, 0.35)",
+								}}
+							>
+								Autozapisywanie zmian...
+							</div>
+						) : (
+							dirtyIds.size > 0 && (
+								<div
+									className={`${styles.toast} ${styles.toastPending}`}
+									style={{
+										padding: "10px 14px",
+										borderRadius: "10px",
+										fontSize: "0.875rem",
+										fontWeight: 500,
+										background: "#1e293b",
+										color: "#f8fafc",
+										border: "1px solid #64748b",
+										boxShadow: "0 8px 24px rgba(0, 0, 0, 0.35)",
+									}}
+								>
+									Niezapisane zmiany: <strong>{dirtyIds.size}</strong>
+								</div>
+							)
+						)}
+					</div>,
+					document.body,
+				)}
 		</div>
 	);
 }
