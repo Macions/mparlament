@@ -331,7 +331,8 @@
 	word-break: keep-all;
 	overflow-wrap: normal;
 	flex-shrink: 0;
-	min-width: 28px; /* szerszy odstęp/miejsce na marker typu "3)" */
+	min-width: 28px;
+	/* szerszy odstęp/miejsce na marker typu "3)" */
 	margin-right: 6px;
 	font-weight: 600;
 	color: #14110c;
@@ -700,6 +701,7 @@
 		transform: translateX(16px);
 		opacity: 0;
 	}
+
 	to {
 		transform: translateX(0);
 		opacity: 1;
@@ -892,7 +894,7 @@
 		align-items: stretch;
 	}
 
-	.actions > * {
+	.actions>* {
 		width: 100%;
 		justify-content: center;
 	}
@@ -906,6 +908,7 @@
    Prefers-reduced-motion
    ───────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
+
 	.breadcrumbLink,
 	.metaValueLink,
 	.linkBtn,
@@ -921,6 +924,7 @@
 		animation: none;
 	}
 }
+
 /* ── Wiersz: numer artykułu + przycisk poprawek ── */
 .articleHeaderRow {
 	display: flex;
@@ -963,6 +967,7 @@
 	outline: none;
 	box-shadow: 0 0 0 3px rgba(20, 17, 12, 0.12);
 }
+
 /* ── Przycisk "poprawka" przy punkcie (mały, na hover) ── */
 .pointAmendBtn {
 	display: inline-flex;
@@ -1045,6 +1050,7 @@
 	outline: none;
 	box-shadow: 0 0 0 3px rgba(20, 17, 12, 0.12);
 }
+
 /* ── Poprawki mobilne: długie słowa i nazwy plików ── */
 .title,
 .chapterTitle,
@@ -1071,27 +1077,34 @@
 	.metaCard {
 		flex-wrap: wrap;
 	}
+
 	.metaBody {
 		width: 100%;
 	}
+
 	.actions {
 		flex-direction: column;
 		align-items: stretch;
 	}
-	.actions > * {
+
+	.actions>* {
 		width: 100%;
 		justify-content: center;
 	}
+
 	.articleHeaderRow {
 		flex-direction: column;
 		align-items: flex-start;
 	}
+
 	.amendmentsBtn {
 		width: 100%;
 		justify-content: center;
 	}
+
 	.pointAmendBtn {
-		opacity: 1; /* na mobile nie ma hovera — pokazuj zawsze */
+		opacity: 1;
+		/* na mobile nie ma hovera — pokazuj zawsze */
 	}
 }
 
@@ -1102,6 +1115,7 @@
 	color: #14110c;
 	border-color: #d9d3c8;
 }
+
 /* ─────────────────────────────────────────────
    Status klubowy uchwały (akcja autora)
    ───────────────────────────────────────────── */
@@ -1193,7 +1207,7 @@
 		align-items: stretch;
 	}
 
-	.clubSectionTop > button {
+	.clubSectionTop>button {
 		width: 100%;
 		justify-content: center;
 	}
@@ -1207,7 +1221,31 @@
 		align-items: stretch;
 	}
 
-	.clubPickerActions > button {
+	.clubPickerActions>button {
+		width: 100%;
+		justify-content: center;
+	}
+}
+
+/* ── Przycisk poprawek w nagłówku rozdziału ── */
+.chapterHead {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.chapterTitles {
+	min-width: 0;
+}
+
+@media (max-width: 720px) {
+	.chapterHead {
+		flex-direction: column;
+		align-items: stretch;
+	}
+
+	.chapterHead .amendmentsBtn {
 		width: 100%;
 		justify-content: center;
 	}

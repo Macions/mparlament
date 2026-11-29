@@ -25,6 +25,7 @@
 		transform: translateX(16px);
 		opacity: 0;
 	}
+
 	to {
 		transform: translateX(0);
 		opacity: 1;
@@ -115,9 +116,11 @@
 .item--accepted {
 	border-left-color: #3f7a4e;
 }
+
 .item--rejected {
 	border-left-color: #a83a2d;
 }
+
 .item--pending {
 	border-left-color: #b88324;
 }
@@ -195,14 +198,17 @@
 	color: #2f5c3a;
 	background: #e7f0e8;
 }
+
 .pill--bad {
 	color: #8a2f24;
 	background: #f4e6e2;
 }
+
 .pill--warn {
 	color: #7a5514;
 	background: #f5ecd7;
 }
+
 .pill--neutral {
 	color: #4d473e;
 	background: #edeae3;
@@ -295,6 +301,7 @@
 .btnPrimary:hover {
 	background: #2a2620;
 }
+
 .btnPrimary:disabled {
 	opacity: 0.5;
 	cursor: not-allowed;
@@ -341,6 +348,7 @@
 		width: 100vw;
 	}
 }
+
 .contextText {
 	margin: 6px 0 0;
 	font-size: 12px;
@@ -351,4 +359,54 @@
 	-webkit-line-clamp: 3;
 	-webkit-box-orient: vertical;
 	overflow: hidden;
+}
+
+.item--withdrawn {
+	border-left-color: #9e9689;
+	opacity: 0.78;
+}
+
+.withdrawnReason {
+	margin: 8px 0 0;
+	padding: 6px 10px;
+	background: #f6f2ea;
+	border-radius: 4px;
+	font-size: 12px;
+	color: #5e574d;
+}
+
+.itemActions {
+	display: flex;
+	justify-content: flex-end;
+	margin-top: 10px;
+	padding-top: 8px;
+	border-top: 1px solid #f0ece4;
+}
+
+.btnDangerSmall {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 26px;
+	padding: 0 8px;
+	background: transparent;
+	border: 1px solid transparent;
+	border-radius: 5px;
+	font-size: 12px;
+	font-weight: 500;
+	color: #8a2f24;
+	cursor: pointer;
+	transition:
+		background 120ms ease,
+		border-color 120ms ease;
+}
+
+.btnDangerSmall:hover {
+	background: #f4e6e2;
+	border-color: #e0c8c1;
+}
+
+.btnDangerSmall:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
 }

@@ -44,10 +44,18 @@ export default function AmendmentPanel({
 	const [error, setError] = useState("");
 	const [withdrawingId, setWithdrawingId] = useState(null);
 
+	const isChapter = context?.type === "chapter";
 	const isPoint = context?.type === "point";
-	const title = isPoint
-		? `${context?.articleNumber ?? ""} ${context?.pointMarker ?? ""}`.trim()
-		: (context?.articleNumber ?? "");
+
+	const chapterFullTitle = [context?.chapterTitle, context?.chapterSubtitle]
+		.filter(Boolean)
+		.join(" — ");
+
+	const title = isChapter
+		? (context?.chapterTitle ?? "Rozdział")
+		: isPoint
+			? `${context?.articleNumber ?? ""} ${context?.pointMarker ?? ""}`.trim()
+			: (context?.articleNumber ?? "");
 
 	useEffect(() => {
 		if (!open) {
@@ -57,12 +65,16 @@ export default function AmendmentPanel({
 			setError("");
 			setWithdrawingId(null);
 		} else {
-			setBefore(
-				isPoint ? (context?.pointText ?? "") : (context?.articleText ?? ""),
-			);
+			if (isChapter) {
+				setBefore(chapterFullTitle);
+			} else if (isPoint) {
+				setBefore(context?.pointText ?? "");
+			} else {
+				setBefore(context?.articleText ?? "");
+			}
 			setAfter("");
 		}
-	}, [open, context, isPoint]);
+	}, [open, context, isChapter, isPoint, chapterFullTitle]);
 
 	useEffect(() => {
 		if (!open) return;
@@ -79,29 +91,62 @@ export default function AmendmentPanel({
 		setError("");
 		try {
 			const token = localStorage.getItem("token");
-			const articleNumber =
-				parseInt((context?.articleNumber ?? "").match(/\d+/)?.[0] ?? "0", 10) ||
-				null;
 
-			const sectionId = isPoint
-				? `${context.articleId}__line_${context.pointIndex}`
-				: context.articleId;
+			let target;
+			let changes;
+			let contentDescription;
 
-			const target = {
-				article: articleNumber,
-				section_id: sectionId,
-				chapter_id: context?.chapterId ?? null,
-				section: "other",
-			};
+			if (isChapter) {
+				target = {
+					type: "chapter",
+					article: null,
+					section_id: `chapter__${context.chapterId}`,
+					chapter_id: context.chapterId ?? null,
+					chapterId: context.chapterId ?? null,
+					section: "chapter",
+				};
 
-			const changes = [
-				{
-					articleId: context.articleId,
-					before,
-					after,
-					type: after ? "modify" : "delete",
-				},
-			];
+				changes = [
+					{
+						chapterId: context.chapterId,
+						before,
+						after,
+						type: after ? "modify" : "delete",
+					},
+				];
+
+				contentDescription = `Zmiana nazwy rozdziału: ${context.chapterTitle ?? ""}`;
+			} else {
+				const articleNumber =
+					parseInt(
+						(context?.articleNumber ?? "").match(/\d+/)?.[0] ?? "0",
+						10,
+					) || null;
+
+				const sectionId = isPoint
+					? `${context.articleId}__line_${context.pointIndex}`
+					: context.articleId;
+
+				target = {
+					article: articleNumber,
+					section_id: sectionId,
+					chapter_id: context?.chapterId ?? null,
+					section: "other",
+				};
+
+				changes = [
+					{
+						articleId: context.articleId,
+						before,
+						after,
+						type: after ? "modify" : "delete",
+					},
+				];
+
+				contentDescription = isPoint
+					? `Zmiana punktu ${context.pointMarker ?? ""} w ${context.articleNumber}`
+					: `Zmiana treści artykułu ${context.articleNumber}`;
+			}
 
 			const res = await fetch(
 				`/api/resolutions/${encodeURIComponent(resolutionSlug)}/amendments`,
@@ -117,9 +162,7 @@ export default function AmendmentPanel({
 						author: currentUser?.name ?? "",
 						authorId: currentUser?.id ?? null,
 						club: currentUser?.club ?? null,
-						content: isPoint
-							? `Zmiana punktu ${context.pointMarker ?? ""} w ${context.articleNumber}`
-							: `Zmiana treści artykułu ${context.articleNumber}`,
+						content: contentDescription,
 					}),
 				},
 			);
@@ -138,11 +181,6 @@ export default function AmendmentPanel({
 		}
 	};
 
-	/**
-	 * Backend nie ma DELETE /api/amendments/:id.
-	 * "Usunięcie" poprawki = POST /api/amendments/:id/withdraw
-	 * (status -> "withdrawn", rekord zostaje, autor widzi historię).
-	 */
 	const handleWithdrawAmendment = async (id) => {
 		setWithdrawingId(id);
 		setError("");
@@ -181,9 +219,16 @@ export default function AmendmentPanel({
 				<header className={styles.head}>
 					<div>
 						<p className={styles.eyebrow}>
-							{isPoint ? "Poprawka do punktu" : "Poprawki do artykułu"}
+							{isChapter
+								? "Poprawki do nazwy rozdziału"
+								: isPoint
+									? "Poprawka do punktu"
+									: "Poprawki do artykułu"}
 						</p>
 						<h2 className={styles.title}>{title}</h2>
+						{isChapter && context.chapterSubtitle && (
+							<p className={styles.contextText}>{context.chapterSubtitle}</p>
+						)}
 						{isPoint && context.pointText && (
 							<p className={styles.contextText}>{context.pointText}</p>
 						)}
@@ -276,23 +321,27 @@ export default function AmendmentPanel({
 					{showForm && (
 						<form className={styles.form} onSubmit={handleSubmit}>
 							<label className={styles.formField}>
-								<span className={styles.formLabel}>Obecna treść</span>
+								<span className={styles.formLabel}>
+									{isChapter ? "Obecna nazwa rozdziału" : "Obecna treść"}
+								</span>
 								<textarea
 									className={styles.textarea}
 									value={before}
 									onChange={(e) => setBefore(e.target.value)}
 									placeholder="Wklej obecną treść…"
-									rows={4}
+									rows={isChapter ? 2 : 4}
 								/>
 							</label>
 							<label className={styles.formField}>
-								<span className={styles.formLabel}>Nowa treść</span>
+								<span className={styles.formLabel}>
+									{isChapter ? "Nowa nazwa rozdziału" : "Nowa treść"}
+								</span>
 								<textarea
 									className={styles.textarea}
 									value={after}
 									onChange={(e) => setAfter(e.target.value)}
 									placeholder="Wpisz nową treść (albo zostaw puste, żeby usunąć)…"
-									rows={4}
+									rows={isChapter ? 2 : 4}
 								/>
 							</label>
 							{error && <p className={styles.error}>{error}</p>}
