@@ -105,6 +105,21 @@ function parseTarget(raw) {
 
 function normalizeTargetKey(target) {
 	if (!target) return "general";
+	if (
+		target.type === "title" ||
+		target.target === "title" ||
+		target.section_id === "title"
+	) {
+		return "title";
+	}
+	if (
+		target.type === "new_chapter" ||
+		target.target === "new_chapter" ||
+		target.section_id === "new_chapter" ||
+		target.section === "new_chapter"
+	) {
+		return "new_chapter";
+	}
 	if (target.section_id) return String(target.section_id);
 	if (
 		target.chapterId != null &&
@@ -167,7 +182,7 @@ export default function ResolutionDetails() {
 				);
 				setClubsList(filtered);
 			})
-			.catch(() => { });
+			.catch(() => {});
 	}, []);
 
 	useEffect(() => {
@@ -432,10 +447,10 @@ export default function ResolutionDetails() {
 				contentLines:
 					art.contentLines && art.contentLines.length > 0
 						? art.contentLines.map((l) =>
-							typeof l === "string"
-								? { marker: null, text: l, level: 1, type: "paragraph" }
-								: { ...l },
-						)
+								typeof l === "string"
+									? { marker: null, text: l, level: 1, type: "paragraph" }
+									: { ...l },
+							)
 						: splitContentIntoLines(art.content || ""),
 			})),
 		}));
@@ -578,15 +593,21 @@ export default function ResolutionDetails() {
 		userRole === "admin" || userRole === "coordinator";
 	const isAdmin = userRole === "admin";
 	const clubBadgeLabel = getClubBadgeLabel(resolution);
+	const titleAmendments = amendmentsByKey.get("title") ?? [];
+	const newChapterAmendments = amendmentsByKey.get("new_chapter") ?? [];
 
 	const panelAmendments = panelContext
 		? (amendmentsByKey.get(
-			panelContext.type === "chapter"
-				? `chapter__${panelContext.chapterId}`
-				: panelContext.type === "point"
-					? `${panelContext.articleId}__line_${panelContext.pointIndex}`
-					: panelContext.articleId,
-		) ?? [])
+				panelContext.type === "title"
+					? "title"
+					: panelContext.type === "new_chapter"
+						? "new_chapter"
+						: panelContext.type === "chapter"
+							? `chapter__${panelContext.chapterId}`
+							: panelContext.type === "point"
+								? `${panelContext.articleId}__line_${panelContext.pointIndex}`
+								: panelContext.articleId,
+			) ?? [])
 		: [];
 
 	return (
@@ -619,7 +640,24 @@ export default function ResolutionDetails() {
 						rows={2}
 					/>
 				) : (
-					<h1 className={styles.title}>{resolution.title}</h1>
+					<div className={styles.titleRow}>
+						<h1 className={styles.title}>{resolution.title}</h1>
+						<button
+							type="button"
+							className={styles.amendmentsBtn}
+							onClick={() =>
+								setPanelContext({
+									type: "title",
+									titleText: resolution.title || "",
+								})
+							}
+						>
+							<MessageSquare size={14} aria-hidden="true" />
+							{titleAmendments.length > 0
+								? `Poprawki (${titleAmendments.length})`
+								: "Dodaj poprawkę"}
+						</button>
+					</div>
 				)}
 
 				<p className={styles.byline}>
@@ -710,15 +748,34 @@ export default function ResolutionDetails() {
 			<section className={styles.content}>
 				<div className={styles.contentHead}>
 					<h2 className={styles.contentTitle}>Treść uchwały</h2>
-					{isEditing && (
-						<button
-							type="button"
-							onClick={addChapter}
-							className={styles.btnGhost}
-						>
-							+ Dodaj rozdział
-						</button>
-					)}
+					<div className={styles.contentActions}>
+						{!isEditing && (
+							<button
+								type="button"
+								className={styles.amendmentsBtn}
+								onClick={() =>
+									setPanelContext({
+										type: "new_chapter",
+										nextChapterNumber: (resolution.chapters?.length ?? 0) + 1,
+									})
+								}
+							>
+								<MessageSquare size={14} aria-hidden="true" />
+								{newChapterAmendments.length > 0
+									? `Nowy rozdział (${newChapterAmendments.length})`
+									: "Dodaj rozdział (poprawka)"}
+							</button>
+						)}
+						{isEditing && (
+							<button
+								type="button"
+								onClick={addChapter}
+								className={styles.btnGhost}
+							>
+								+ Dodaj rozdział
+							</button>
+						)}
+					</div>
 				</div>
 
 				{isEditing ? (
@@ -1065,10 +1122,11 @@ export default function ResolutionDetails() {
 																			{isListPoint && (
 																				<button
 																					type="button"
-																					className={`${styles.pointAmendBtn} ${pointAmendments.length > 0
+																					className={`${styles.pointAmendBtn} ${
+																						pointAmendments.length > 0
 																							? styles.pointAmendBtnActive
 																							: ""
-																						}`}
+																					}`}
 																					title={
 																						pointAmendments.length > 0
 																							? `Poprawki (${pointAmendments.length})`
@@ -1101,27 +1159,54 @@ export default function ResolutionDetails() {
 															article.content || "",
 														);
 														return lines.map((line, lineIndex) => {
-															if (line.marker) {
-																return (
-																	<p
-																		key={lineIndex}
-																		className={styles.articleLine}
-																		data-level={line.level}
-																	>
-																		<span className={styles.lineMarker}>
-																			{line.marker}
-																		</span>{" "}
-																		{line.text}
-																	</p>
-																);
-															}
+															const pointKey = `${article.id}__line_${lineIndex}`;
+															const pointAmendments =
+																amendmentsByKey.get(pointKey) ?? [];
+															const isListPoint =
+																line.type === "list-item" && line.marker;
+
 															return (
 																<p
 																	key={lineIndex}
 																	className={styles.articleLine}
 																	data-level={line.level || 1}
 																>
+																	{line.marker && (
+																		<span className={styles.lineMarker}>
+																			{line.marker}
+																		</span>
+																	)}{" "}
 																	{line.text}
+																	{isListPoint && (
+																		<button
+																			type="button"
+																			className={`${styles.pointAmendBtn} ${
+																				pointAmendments.length > 0
+																					? styles.pointAmendBtnActive
+																					: ""
+																			}`}
+																			title={
+																				pointAmendments.length > 0
+																					? `Poprawki (${pointAmendments.length})`
+																					: "Dodaj poprawkę do punktu"
+																			}
+																			onClick={() =>
+																				setPanelContext({
+																					type: "point",
+																					articleId: article.id,
+																					articleNumber: article.number,
+																					chapterId: chapter.id,
+																					pointIndex: lineIndex,
+																					pointMarker: line.marker,
+																					pointText: line.text,
+																				})
+																			}
+																		>
+																			{pointAmendments.length > 0
+																				? pointAmendments.length
+																				: "+"}
+																		</button>
+																	)}
 																</p>
 															);
 														});
@@ -1137,134 +1222,192 @@ export default function ResolutionDetails() {
 				)}
 			</section>
 
-			<section className={styles.actions}>
-				{isEditing ? (
-					<>
+			{saveError && (
+				<div className={styles.alertError} role="alert">
+					{saveError}
+				</div>
+			)}
+
+			{errorMessage && (
+				<div className={styles.alertError} role="alert">
+					{errorMessage}
+				</div>
+			)}
+
+			<footer className={styles.footerBar}>
+				<div className={styles.footerGroup}>
+					{currentUser && !currentUser.isAuthor && (
+						<>
+							{!currentUser.hasSigned ? (
+								<button
+									type="button"
+									className={styles.btnPrimary}
+									onClick={() => {
+										setActionType("sign");
+										setShowConfirm(true);
+									}}
+								>
+									Podpisz uchwałę
+								</button>
+							) : (
+								<button
+									type="button"
+									className={styles.btnOutline}
+									onClick={() => {
+										setActionType("unsign");
+										setShowConfirm(true);
+									}}
+								>
+									Wycofaj podpis
+								</button>
+							)}
+						</>
+					)}
+
+					{currentUser?.isAuthor && resolution.status !== "withdrawn" && (
 						<button
 							type="button"
-							className={styles.btnPrimary}
-							onClick={handleSaveResolution}
-							disabled={saving}
+							className={styles.btnOutline}
+							onClick={() => setShowWithdrawConfirm(true)}
 						>
-							<Save size={16} />
-							{saving ? "Zapisywanie…" : "Zapisz zmiany"}
+							<Undo2 size={15} aria-hidden="true" />
+							Wycofaj uchwałę
 						</button>
+					)}
+
+					{(currentUser?.isAuthor || isAdmin) && (
 						<button
 							type="button"
-							className={styles.btnGhost}
-							onClick={cancelEditing}
-							disabled={saving}
+							className={styles.btnOutline}
+							onClick={openClubToggle}
 						>
-							<X size={16} />
-							Anuluj edycję
+							{currentIsClub ? "Ustaw jako osobistą" : "Oznacz jako klubową"}
 						</button>
-						{saveError && <p className={styles.error}>{saveError}</p>}
-					</>
-				) : (
-					<>
-						{currentUser?.isAuthor ? (
-							<span className={styles.muted}>Autor — podpis automatyczny</span>
-						) : (
+					)}
+				</div>
+
+				<div className={styles.footerGroup}>
+					{isEditing ? (
+						<>
 							<button
 								type="button"
 								className={styles.btnPrimary}
-								onClick={() => {
-									setActionType(currentUser?.hasSigned ? "remove" : "sign");
-									setShowConfirm(true);
-								}}
+								onClick={handleSaveResolution}
+								disabled={saving}
 							>
-								{currentUser?.hasSigned ? "Wycofaj podpis" : "Podpisz uchwałę"}
+								<Save size={15} aria-hidden="true" />
+								{saving ? "Zapisywanie…" : "Zapisz zmiany"}
 							</button>
-						)}
-
-						{(currentUser?.isAuthor || isAdminOrCoordinator) && (
+							<button
+								type="button"
+								className={styles.btnOutline}
+								onClick={cancelEditing}
+								disabled={saving}
+							>
+								<X size={15} aria-hidden="true" />
+								Anuluj
+							</button>
+						</>
+					) : (
+						isAdminOrCoordinator && (
 							<button
 								type="button"
 								className={styles.btnOutline}
 								onClick={startEditing}
 							>
-								<Pencil size={16} />
+								<Pencil size={15} aria-hidden="true" />
 								Edytuj treść
 							</button>
-						)}
+						)
+					)}
 
-						{(currentUser?.isAuthor || isAdmin) && (
-							<button
-								type="button"
-								className={styles.btnOutline}
-								onClick={openClubToggle}
-							>
+					{(isAdmin || currentUser?.isAuthor) && (
+						<button
+							type="button"
+							className={styles.btnDanger}
+							onClick={() => setShowDeleteConfirm(true)}
+						>
+							<Trash2 size={15} aria-hidden="true" />
+							Usuń uchwałę
+						</button>
+					)}
+				</div>
+			</footer>
+
+			{panelContext && (
+				<AmendmentPanel
+					resolutionSlug={resolution.slug || slug}
+					resolution={resolution}
+					context={panelContext}
+					amendments={panelAmendments}
+					currentUser={currentUser}
+					onClose={() => setPanelContext(null)}
+					onChanged={fetchResolution}
+				/>
+			)}
+
+			{clubToggleOpen &&
+				createPortal(
+					<div
+						className={styles.modalBackdrop}
+						onClick={() => !clubToggleSaving && setClubToggleOpen(false)}
+					>
+						<div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+							<h3 className={styles.modalTitle}>
 								{currentIsClub
-									? "Zmień na uchwałę osobistą"
-									: "Oznacz jako klubową"}
-							</button>
-						)}
+									? "Zmiana na uchwałę osobistą"
+									: "Oznaczenie jako uchwała klubowa"}
+							</h3>
+							<p className={styles.modalText}>
+								{currentIsClub
+									? "Uchwała przestanie być oznaczona jako projekt klubowy."
+									: "Wybierz klub parlamentarny, pod którego szyldem zgłaszana jest ta uchwała."}
+							</p>
 
-						{(currentUser?.isAuthor || isAdmin) &&
-							resolution.status !== "withdrawn" && (
-								<button
-									type="button"
-									className={styles.btnOutline}
-									onClick={() => setShowWithdrawConfirm(true)}
-								>
-									<Undo2 size={16} />
-									Wycofaj uchwałę
-								</button>
+							{!currentIsClub && (
+								<div className={styles.formField}>
+									<label htmlFor="club-select" className={styles.editorLabel}>
+										Klub parlamentarny
+									</label>
+									<select
+										id="club-select"
+										className={styles.select}
+										value={selectedClub}
+										onChange={(e) => setSelectedClub(e.target.value)}
+										disabled={clubToggleSaving}
+									>
+										<option value="">— Wybierz klub —</option>
+										{clubsList.map((club) => (
+											<option key={club.id ?? club.name} value={club.name}>
+												{club.name}
+											</option>
+										))}
+									</select>
+								</div>
 							)}
 
-						{isAdmin && (
-							<button
-								type="button"
-								className={styles.btnDanger}
-								onClick={() => setShowDeleteConfirm(true)}
-							>
-								<Trash2 size={16} />
-								Usuń uchwałę
-							</button>
-						)}
-					</>
-				)}
-			</section>
+							{clubToggleError && (
+								<p className={styles.modalError}>{clubToggleError}</p>
+							)}
 
-			{errorMessage && <p className={styles.error}>{errorMessage}</p>}
-
-			<AmendmentPanel
-				open={Boolean(panelContext)}
-				onClose={() => setPanelContext(null)}
-				resolutionSlug={slug}
-				context={panelContext}
-				amendments={panelAmendments}
-				currentUser={currentUser}
-				isAdminOrCoordinator={isAdminOrCoordinator}
-				onCreated={fetchResolution}
-			/>
-
-			{showConfirm &&
-				createPortal(
-					<div className={styles.modalBackdrop}>
-						<div className={styles.modal}>
-							<h3>
-								{actionType === "sign"
-									? "Potwierdź podpis"
-									: "Wycofaj podpis"}
-							</h3>
-							<p>
-								{actionType === "sign"
-									? "Czy na pewno chcesz podpisać tę uchwałę?"
-									: "Czy na pewno chcesz wycofać swój podpis?"}
-							</p>
 							<div className={styles.modalActions}>
 								<button
 									type="button"
 									className={styles.btnPrimary}
-									onClick={handleSignatureAction}
+									disabled={clubToggleSaving}
+									onClick={() => handleToggleClubStatus(!currentIsClub)}
 								>
-									Potwierdź
+									{clubToggleSaving
+										? "Zapisywanie…"
+										: currentIsClub
+											? "Ustaw jako osobistą"
+											: "Zapisz jako klubową"}
 								</button>
 								<button
 									type="button"
-									className={styles.btnGhost}
-									onClick={() => setShowConfirm(false)}
+									className={styles.btnOutline}
+									disabled={clubToggleSaving}
+									onClick={() => setClubToggleOpen(false)}
 								>
 									Anuluj
 								</button>
@@ -1274,52 +1417,35 @@ export default function ResolutionDetails() {
 					document.body,
 				)}
 
-			{showSignatures &&
+			{showConfirm &&
 				createPortal(
-					<div className={styles.modalBackdrop}>
-						<div className={styles.modal}>
-							<h3>Lista podpisów ({signedUsers.length})</h3>
-							{signedUsers.length === 0 ? (
-								<p className={styles.muted}>Brak podpisów.</p>
-							) : (
-								<ul className={styles.signaturesList}>
-									{signedUsers.map((u, idx) => (
-										<li key={u.id ?? idx}>{u.name}</li>
-									))}
-								</ul>
-							)}
+					<div
+						className={styles.modalBackdrop}
+						onClick={() => setShowConfirm(false)}
+					>
+						<div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+							<h3 className={styles.modalTitle}>
+								{actionType === "sign"
+									? "Potwierdzenie podpisu"
+									: "Wycofanie podpisu"}
+							</h3>
+							<p className={styles.modalText}>
+								{actionType === "sign"
+									? "Czy na pewno chcesz złożyć swój podpis pod tą uchwałą?"
+									: "Czy na pewno chcesz wycofać swój podpis spod tej uchwały?"}
+							</p>
 							<div className={styles.modalActions}>
+								<button
+									type="button"
+									className={styles.btnPrimary}
+									onClick={handleSignatureAction}
+								>
+									{actionType === "sign" ? "Podpisz" : "Wycofaj podpis"}
+								</button>
 								<button
 									type="button"
 									className={styles.btnOutline}
-									onClick={() => setShowSignatures(false)}
-								>
-									Zamknij
-								</button>
-							</div>
-						</div>
-					</div>,
-					document.body,
-				)}
-
-			{showDeleteConfirm &&
-				createPortal(
-					<div className={styles.modalBackdrop}>
-						<div className={styles.modal}>
-							<h3>Usuń uchwałę</h3>
-							<p>Tej operacji nie można cofnąć. Kontynuować?</p>
-							<div className={styles.modalActions}>
-								<button
-									type="button"
-									className={styles.btnDanger}
-									onClick={handleDeleteResolution}
-								>
-									Usuń
-								</button>
-								<button
-									type="button"
-									className={styles.btnGhost}
-									onClick={() => setShowDeleteConfirm(false)}
+									onClick={() => setShowConfirm(false)}
 								>
 									Anuluj
 								</button>
@@ -1331,21 +1457,27 @@ export default function ResolutionDetails() {
 
 			{showWithdrawConfirm &&
 				createPortal(
-					<div className={styles.modalBackdrop}>
-						<div className={styles.modal}>
-							<h3>Wycofaj uchwałę</h3>
-							<p>Czy na pewno chcesz wycofać tę uchwałę?</p>
+					<div
+						className={styles.modalBackdrop}
+						onClick={() => setShowWithdrawConfirm(false)}
+					>
+						<div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+							<h3 className={styles.modalTitle}>Wycofanie uchwały</h3>
+							<p className={styles.modalText}>
+								Czy na pewno chcesz wycofać tę uchwałę? Status zmieni się na{" "}
+								<strong>Wycofana</strong>.
+							</p>
 							<div className={styles.modalActions}>
 								<button
 									type="button"
 									className={styles.btnPrimary}
 									onClick={handleWithdrawResolution}
 								>
-									Wycofaj
+									Wycofaj uchwałę
 								</button>
 								<button
 									type="button"
-									className={styles.btnGhost}
+									className={styles.btnOutline}
 									onClick={() => setShowWithdrawConfirm(false)}
 								>
 									Anuluj
@@ -1356,52 +1488,81 @@ export default function ResolutionDetails() {
 					document.body,
 				)}
 
-			{clubToggleOpen &&
+			{showDeleteConfirm &&
 				createPortal(
-					<div className={styles.modalBackdrop}>
-						<div className={styles.modal}>
-							<h3>Status klubowy uchwały</h3>
-							{!currentIsClub && (
-								<div>
-									<label htmlFor="club-select">Wybierz klub:</label>
-									<select
-										id="club-select"
-										value={selectedClub}
-										onChange={(e) => setSelectedClub(e.target.value)}
-									>
-										{clubsList.map((c) => (
-											<option key={c.id ?? c.name} value={c.name}>
-												{c.name}
-											</option>
-										))}
-									</select>
-								</div>
-							)}
-							{clubToggleError && (
-								<p className={styles.error}>{clubToggleError}</p>
-							)}
+					<div
+						className={styles.modalBackdrop}
+						onClick={() => setShowDeleteConfirm(false)}
+					>
+						<div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+							<h3 className={styles.modalTitle}>Usunięcie uchwały</h3>
+							<p className={styles.modalText}>
+								Czy na pewno chcesz trwale usunąć tę uchwałę? Tej operacji nie
+								można cofnąć.
+							</p>
 							<div className={styles.modalActions}>
 								<button
 									type="button"
-									className={styles.btnPrimary}
-									disabled={clubToggleSaving}
-									onClick={() => handleToggleClubStatus(!currentIsClub)}
+									className={styles.btnDanger}
+									onClick={handleDeleteResolution}
 								>
-									{clubToggleSaving
-										? "Zapisywanie…"
-										: currentIsClub
-											? "Zmień na osobistą"
-											: "Zapisz jako klubową"}
+									Usuń trwale
 								</button>
 								<button
 									type="button"
-									className={styles.btnGhost}
-									disabled={clubToggleSaving}
-									onClick={() => setClubToggleOpen(false)}
+									className={styles.btnOutline}
+									onClick={() => setShowDeleteConfirm(false)}
 								>
 									Anuluj
 								</button>
 							</div>
+						</div>
+					</div>,
+					document.body,
+				)}
+
+			{showSignatures &&
+				createPortal(
+					<div
+						className={styles.modalBackdrop}
+						onClick={() => setShowSignatures(false)}
+					>
+						<div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+							<div className={styles.modalHead}>
+								<h3 className={styles.modalTitle}>
+									Podpisy pod uchwałą ({signedUsers.length})
+								</h3>
+								<button
+									type="button"
+									className={styles.iconBtn}
+									onClick={() => setShowSignatures(false)}
+									aria-label="Zamknij"
+								>
+									<X size={18} />
+								</button>
+							</div>
+
+							{signedUsers.length === 0 ? (
+								<p className={styles.modalText}>Brak podpisów.</p>
+							) : (
+								<ul className={styles.signaturesList}>
+									{signedUsers.map((u, i) => (
+										<li key={i} className={styles.signatureItem}>
+											<div>
+												<span className={styles.signatureName}>{u.name}</span>
+												{u.club && (
+													<span className={styles.signatureClub}>
+														· {u.club}
+													</span>
+												)}
+											</div>
+											{u.type === "author" && (
+												<span className={styles.signatureBadge}>Autor</span>
+											)}
+										</li>
+									))}
+								</ul>
+							)}
 						</div>
 					</div>,
 					document.body,

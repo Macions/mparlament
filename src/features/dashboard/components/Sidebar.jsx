@@ -34,26 +34,21 @@ export default function Sidebar({ mobileOpen = false, onClose }) {
 		{ to: "/parlamentarzysci", label: "Parlamentarzyści", icon: Users },
 		...(isAdmin
 			? [
-				{
-					to: "/finalizuj-uchwale",
-					label: "Administrator",
-					icon: ShieldCheck,
-				},
-				{
-					to: "/frekwencja",
-					label: "Frekwencja",
-					icon: ClipboardCheck,
-				},
-			]
+					{
+						to: "/frekwencja",
+						label: "Frekwencja",
+						icon: ClipboardCheck,
+					},
+				]
 			: []),
 		...(canCoordinate
 			? [
-				{
-					to: "/koordynacja",
-					label: "Koordynacja",
-					icon: Settings2,
-				},
-			]
+					{
+						to: "/koordynacja",
+						label: "Koordynacja",
+						icon: Settings2,
+					},
+				]
 			: []),
 	];
 

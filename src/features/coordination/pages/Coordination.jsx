@@ -18,6 +18,9 @@ async function apiFetch(path, options = {}) {
 	return data;
 }
 
+const isSessionActive = (s) =>
+	Boolean(s?.isActive ?? s?.active ?? s?.is_active ?? s?.status === "active");
+
 const TABS = [
 	{ key: "sessions", label: "Posiedzenia" },
 	{ key: "members", label: "Członkowie" },
@@ -73,6 +76,7 @@ function SessionsPanel() {
 		number: "",
 	});
 	const [saving, setSaving] = useState(false);
+	const [togglingId, setTogglingId] = useState(null);
 	const [message, setMessage] = useState("");
 
 	const load = async () => {
@@ -119,25 +123,46 @@ function SessionsPanel() {
 
 	const handleDelete = async (id) => {
 		if (!confirm("Usunąć to posiedzenie?")) return;
+		setError("");
+		setMessage("");
 		try {
 			await apiFetch(`/coordination/sessions/${id}`, { method: "DELETE" });
+			setMessage("Posiedzenie usunięte.");
 			await load();
 		} catch (e) {
 			setError(e.message);
 		}
 	};
 
-	const handleActivate = async (id) => {
-		if (!confirm("Ustawić to posiedzenie jako aktywne?")) return;
+	const handleToggleActive = async (session) => {
+		const currentlyActive = isSessionActive(session);
+		const confirmText = currentlyActive
+			? "Dezaktywować to posiedzenie?"
+			: "Ustawić to posiedzenie jako aktywne?";
+		if (!confirm(confirmText)) return;
+
+		setTogglingId(session.id);
+		setError("");
+		setMessage("");
 		try {
-			await apiFetch(`/coordination/sessions/${id}/activate`, {
-				method: "POST",
-				body: JSON.stringify({}), // ← DODAJ
-			});
-			setMessage("Posiedzenie aktywowane.");
-			await load(); // ← DODAJ (żeby lista się odświeżyła)
+			if (currentlyActive) {
+				await apiFetch(`/coordination/sessions/${session.id}/deactivate`, {
+					method: "POST",
+					body: JSON.stringify({}),
+				});
+				setMessage("Posiedzenie dezaktywowane.");
+			} else {
+				await apiFetch(`/coordination/sessions/${session.id}/activate`, {
+					method: "POST",
+					body: JSON.stringify({}),
+				});
+				setMessage("Posiedzenie aktywowane.");
+			}
+			await load();
 		} catch (e) {
 			setError(e.message);
+		} finally {
+			setTogglingId(null);
 		}
 	};
 
@@ -164,39 +189,53 @@ function SessionsPanel() {
 									<th className={styles.th}>Data</th>
 									<th className={styles.th}>Miasto</th>
 									<th className={styles.th}>Posłów</th>
+									<th className={styles.th}>Status</th>
 									<th className={styles.th}>Akcje</th>
 								</tr>
 							</thead>
 							<tbody>
-								{sessions.map((s) => (
-									<tr key={s.id} className={styles.tr}>
-										<td className={styles.td}>{s.id}</td>
-										<td className={styles.td}>{s.name}</td>
-										<td className={styles.td}>{s.date ?? "—"}</td>
-										<td className={styles.td}>{s.city ?? "—"}</td>
-										<td className={styles.td}>
-											{s.parliamentariansCount ?? 0}
-										</td>
-										<td className={styles.td}>
-											<div className={styles.actions}>
-												<button
-													type="button"
-													className={styles.btnGhost}
-													onClick={() => handleActivate(s.id)}
-												>
-													Aktywuj
-												</button>
-												<button
-													type="button"
-													className={styles.btnDanger}
-													onClick={() => handleDelete(s.id)}
-												>
-													Usuń
-												</button>
-											</div>
-										</td>
-									</tr>
-								))}
+								{sessions.map((s) => {
+									const active = isSessionActive(s);
+									const busy = togglingId === s.id;
+									return (
+										<tr key={s.id} className={styles.tr}>
+											<td className={styles.td}>{s.id}</td>
+											<td className={styles.td}>{s.name}</td>
+											<td className={styles.td}>{s.date ?? "—"}</td>
+											<td className={styles.td}>{s.city ?? "—"}</td>
+											<td className={styles.td}>
+												{s.parliamentariansCount ?? 0}
+											</td>
+											<td className={styles.td}>
+												{active ? "Aktywne" : "Nieaktywne"}
+											</td>
+											<td className={styles.td}>
+												<div className={styles.actions}>
+													<button
+														type="button"
+														className={styles.btnGhost}
+														disabled={busy}
+														onClick={() => handleToggleActive(s)}
+													>
+														{busy
+															? "Przetwarzanie…"
+															: active
+																? "Dezaktywuj"
+																: "Aktywuj"}
+													</button>
+													<button
+														type="button"
+														className={styles.btnDanger}
+														disabled={busy}
+														onClick={() => handleDelete(s.id)}
+													>
+														Usuń
+													</button>
+												</div>
+											</td>
+										</tr>
+									);
+								})}
 							</tbody>
 						</table>
 					)}
