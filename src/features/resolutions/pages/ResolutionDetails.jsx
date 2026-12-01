@@ -11,8 +11,29 @@ import {
 	Users,
 	MessageSquare,
 	Undo2,
+	Clock,
+	Lock,
 } from "lucide-react";
 import AmendmentPanel from "../components/AmendmentPanel";
+
+// 30.11.2026 o godz. 00:30 (CET / +01:00)
+const AMENDMENT_DEADLINE = new Date("2026-11-30T00:30:00+01:00");
+
+function formatRemainingTime(diffMs) {
+	if (diffMs <= 0) return "0s";
+	const totalSeconds = Math.floor(diffMs / 1000);
+	const days = Math.floor(totalSeconds / 86400);
+	const hours = Math.floor((totalSeconds % 86400) / 3600);
+	const minutes = Math.floor((totalSeconds % 3600) / 60);
+	const seconds = totalSeconds % 60;
+
+	const parts = [];
+	if (days > 0) parts.push(`${days}d`);
+	if (hours > 0 || days > 0) parts.push(`${hours}g`);
+	if (minutes > 0 || hours > 0 || days > 0) parts.push(`${minutes}m`);
+	parts.push(`${seconds}s`);
+	return parts.join(" ");
+}
 
 const STATUS_LABEL = {
 	pending: "Oczekuje",
@@ -164,6 +185,21 @@ export default function ResolutionDetails() {
 	const [selectedClub, setSelectedClub] = useState("");
 
 	const [panelContext, setPanelContext] = useState(null);
+	const [now, setNow] = useState(() => Date.now());
+
+	useEffect(() => {
+		const interval = setInterval(() => {
+			setNow(Date.now());
+		}, 1000);
+		return () => clearInterval(interval);
+	}, []);
+
+	const remainingMs = AMENDMENT_DEADLINE.getTime() - now;
+	const isAmendmentClosed = remainingMs <= 0;
+
+	const openAmendmentPanel = (ctx) => {
+		setPanelContext(ctx);
+	};
 
 	useEffect(() => {
 		window.scrollTo({ top: 0, behavior: "instant" });
@@ -182,7 +218,7 @@ export default function ResolutionDetails() {
 				);
 				setClubsList(filtered);
 			})
-			.catch(() => {});
+			.catch(() => { });
 	}, []);
 
 	useEffect(() => {
@@ -339,7 +375,12 @@ export default function ResolutionDetails() {
 		try {
 			const token = localStorage.getItem("token");
 			const clubToSend = nextIsClub
-				? (selectedClub || currentUser?.club || clubsList[0]?.name || "").trim()
+				? (
+					selectedClub ||
+					currentUser?.club ||
+					clubsList[0]?.name ||
+					""
+				).trim()
 				: null;
 
 			if (nextIsClub && !clubToSend) {
@@ -447,10 +488,10 @@ export default function ResolutionDetails() {
 				contentLines:
 					art.contentLines && art.contentLines.length > 0
 						? art.contentLines.map((l) =>
-								typeof l === "string"
-									? { marker: null, text: l, level: 1, type: "paragraph" }
-									: { ...l },
-							)
+							typeof l === "string"
+								? { marker: null, text: l, level: 1, type: "paragraph" }
+								: { ...l },
+						)
 						: splitContentIntoLines(art.content || ""),
 			})),
 		}));
@@ -598,16 +639,16 @@ export default function ResolutionDetails() {
 
 	const panelAmendments = panelContext
 		? (amendmentsByKey.get(
-				panelContext.type === "title"
-					? "title"
-					: panelContext.type === "new_chapter"
-						? "new_chapter"
-						: panelContext.type === "chapter"
-							? `chapter__${panelContext.chapterId}`
-							: panelContext.type === "point"
-								? `${panelContext.articleId}__line_${panelContext.pointIndex}`
-								: panelContext.articleId,
-			) ?? [])
+			panelContext.type === "title"
+				? "title"
+				: panelContext.type === "new_chapter"
+					? "new_chapter"
+					: panelContext.type === "chapter"
+						? `chapter__${panelContext.chapterId}`
+						: panelContext.type === "point"
+							? `${panelContext.articleId}__line_${panelContext.pointIndex}`
+							: panelContext.articleId,
+		) ?? [])
 		: [];
 
 	return (
@@ -620,6 +661,62 @@ export default function ResolutionDetails() {
 					<span className={styles.breadcrumbSession}>
 						{session.city}
 						{session.date && ` · ${formatDate(session.date)}`}
+					</span>
+				)}
+			</div>
+
+			<div
+				role="status"
+				aria-live="polite"
+				style={{
+					display: "flex",
+					alignItems: "center",
+					justifyContent: "space-between",
+					gap: "12px",
+					flexWrap: "wrap",
+					padding: "12px 16px",
+					marginBottom: "16px",
+					borderRadius: "10px",
+					border: isAmendmentClosed
+						? "1px solid rgba(220, 38, 38, 0.35)"
+						: "1px solid rgba(217, 119, 6, 0.35)",
+					backgroundColor: isAmendmentClosed
+						? "rgba(220, 38, 38, 0.08)"
+						: "rgba(217, 119, 6, 0.08)",
+					color: isAmendmentClosed ? "#991b1b" : "#92400e",
+					fontSize: "0.92rem",
+				}}
+			>
+				<div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+					{isAmendmentClosed ? (
+						<Lock size={18} aria-hidden="true" style={{ flexShrink: 0 }} />
+					) : (
+						<Clock size={18} aria-hidden="true" style={{ flexShrink: 0 }} />
+					)}
+					<span>
+						{isAmendmentClosed ? (
+							<>
+								<strong>Dodawanie poprawek zablokowane</strong> — termin
+								przyjmowania poprawek upłynął{" "}
+								<strong>30.11.2026 o 00:30</strong>.
+							</>
+						) : (
+							<>
+								Możliwość dodawania poprawek wyłącza się{" "}
+								<strong>30.11.2026 o 00:30</strong>.
+							</>
+						)}
+					</span>
+				</div>
+				{!isAmendmentClosed && (
+					<span
+						style={{
+							fontWeight: 600,
+							fontVariantNumeric: "tabular-nums",
+							whiteSpace: "nowrap",
+						}}
+					>
+						Pozostało: {formatRemainingTime(remainingMs)}
 					</span>
 				)}
 			</div>
@@ -645,8 +742,13 @@ export default function ResolutionDetails() {
 						<button
 							type="button"
 							className={styles.amendmentsBtn}
+							title={
+								isAmendmentClosed
+									? "Dodawanie poprawek zablokowane po 30.11.2026, 00:30"
+									: undefined
+							}
 							onClick={() =>
-								setPanelContext({
+								openAmendmentPanel({
 									type: "title",
 									titleText: resolution.title || "",
 								})
@@ -753,8 +855,13 @@ export default function ResolutionDetails() {
 							<button
 								type="button"
 								className={styles.amendmentsBtn}
+								title={
+									isAmendmentClosed
+										? "Dodawanie poprawek zablokowane po 30.11.2026, 00:30"
+										: undefined
+								}
 								onClick={() =>
-									setPanelContext({
+									openAmendmentPanel({
 										type: "new_chapter",
 										nextChapterNumber: (resolution.chapters?.length ?? 0) + 1,
 									})
@@ -1033,8 +1140,13 @@ export default function ResolutionDetails() {
 										<button
 											type="button"
 											className={styles.amendmentsBtn}
+											title={
+												isAmendmentClosed
+													? "Dodawanie poprawek zablokowane po 30.11.2026, 00:30"
+													: undefined
+											}
 											onClick={() =>
-												setPanelContext({
+												openAmendmentPanel({
 													type: "chapter",
 													chapterId,
 													chapterTitle: chapter.title,
@@ -1064,8 +1176,13 @@ export default function ResolutionDetails() {
 													<button
 														type="button"
 														className={styles.amendmentsBtn}
+														title={
+															isAmendmentClosed
+																? "Dodawanie poprawek zablokowane po 30.11.2026, 00:30"
+																: undefined
+														}
 														onClick={() =>
-															setPanelContext({
+															openAmendmentPanel({
 																type: "article",
 																articleId: article.id,
 																articleNumber: article.number,
@@ -1083,128 +1200,96 @@ export default function ResolutionDetails() {
 
 												<div className={styles.articleContent}>
 													{(() => {
-														if ((article.contentLines || []).length > 0) {
-															return article.contentLines.map(
-																(line, lineIndex) => {
-																	if (typeof line === "string") {
-																		return (
-																			<p
-																				key={lineIndex}
-																				className={styles.articleLine}
-																				data-level={1}
-																			>
-																				{line}
-																			</p>
-																		);
-																	}
-																	const level = line.level || 1;
-																	const marker = line.marker;
-																	const text = line.text || "";
+														const lines =
+															Array.isArray(article.contentLines) &&
+																article.contentLines.length > 0
+																? article.contentLines
+																: splitContentIntoLines(
+																	article.content ||
+																	article.text ||
+																	article.body ||
+																	"",
+																);
 
-																	const pointKey = `${article.id}__line_${lineIndex}`;
-																	const pointAmendments =
-																		amendmentsByKey.get(pointKey) ?? [];
-																	const isListPoint =
-																		line.type === "list-item" && marker;
+														const meaningfulLines = lines.filter((l) =>
+															typeof l === "string"
+																? l.trim().length > 0
+																: Boolean((l.text && l.text.trim()) || l.marker),
+														);
 
-																	return (
-																		<p
-																			key={lineIndex}
-																			className={styles.articleLine}
-																			data-level={level}
-																		>
-																			{marker && (
-																				<span className={styles.lineMarker}>
-																					{marker}
-																				</span>
-																			)}{" "}
-																			{text}
-																			{isListPoint && (
-																				<button
-																					type="button"
-																					className={`${styles.pointAmendBtn} ${
-																						pointAmendments.length > 0
-																							? styles.pointAmendBtnActive
-																							: ""
-																					}`}
-																					title={
-																						pointAmendments.length > 0
-																							? `Poprawki (${pointAmendments.length})`
-																							: "Dodaj poprawkę do punktu"
-																					}
-																					onClick={() =>
-																						setPanelContext({
-																							type: "point",
-																							articleId: article.id,
-																							articleNumber: article.number,
-																							chapterId: chapter.id,
-																							pointIndex: lineIndex,
-																							pointMarker: marker,
-																							pointText: text,
-																						})
-																					}
-																				>
-																					{pointAmendments.length > 0
-																						? pointAmendments.length
-																						: "+"}
-																				</button>
-																			)}
-																		</p>
-																	);
-																},
+														if (meaningfulLines.length === 0) {
+															return (
+																<p className={styles.muted}>
+																	Brak treści artykułu.
+																</p>
 															);
 														}
 
-														const lines = splitContentIntoLines(
-															article.content || "",
-														);
-														return lines.map((line, lineIndex) => {
+														return meaningfulLines.map((line, lineIndex) => {
+															if (typeof line === "string") {
+																return (
+																	<p
+																		key={lineIndex}
+																		className={styles.articleLine}
+																		data-level={1}
+																	>
+																		{line}
+																	</p>
+																);
+															}
+															const level = line.level || 1;
+															const marker = line.marker;
+															const text = line.text || "";
+
 															const pointKey = `${article.id}__line_${lineIndex}`;
 															const pointAmendments =
 																amendmentsByKey.get(pointKey) ?? [];
 															const isListPoint =
-																line.type === "list-item" && line.marker;
+																line.type === "list-item" && marker;
 
 															return (
 																<p
 																	key={lineIndex}
 																	className={styles.articleLine}
-																	data-level={line.level || 1}
+																	data-level={level}
 																>
-																	{line.marker && (
+																	{marker && (
 																		<span className={styles.lineMarker}>
-																			{line.marker}
+																			{marker}
 																		</span>
 																	)}{" "}
-																	{line.text}
+																	{text}
 																	{isListPoint && (
 																		<button
 																			type="button"
-																			className={`${styles.pointAmendBtn} ${
-																				pointAmendments.length > 0
-																					? styles.pointAmendBtnActive
-																					: ""
-																			}`}
 																			title={
-																				pointAmendments.length > 0
-																					? `Poprawki (${pointAmendments.length})`
+																				isAmendmentClosed
+																					? "Dodawanie poprawek zablokowane po 30.11.2026, 00:30"
 																					: "Dodaj poprawkę do punktu"
 																			}
+																			className={`${styles.pointAmendBtn} ${pointAmendments.length > 0
+																					? styles.pointAmendBtnActive
+																					: ""
+																				}`}
 																			onClick={() =>
-																				setPanelContext({
+																				openAmendmentPanel({
 																					type: "point",
 																					articleId: article.id,
 																					articleNumber: article.number,
 																					chapterId: chapter.id,
 																					pointIndex: lineIndex,
-																					pointMarker: line.marker,
-																					pointText: line.text,
+																					pointMarker: marker,
+																					pointText: text,
 																				})
 																			}
 																		>
-																			{pointAmendments.length > 0
-																				? pointAmendments.length
-																				: "+"}
+																			<MessageSquare
+																				size={12}
+																				aria-hidden="true"
+																			/>
+																			{pointAmendments.length > 0 && (
+																				<span>{pointAmendments.length}</span>
+																			)}
 																		</button>
 																	)}
 																</p>
@@ -1222,230 +1307,151 @@ export default function ResolutionDetails() {
 				)}
 			</section>
 
-			{saveError && (
-				<div className={styles.alertError} role="alert">
-					{saveError}
-				</div>
-			)}
+			{saveError && <p className={styles.error}>{saveError}</p>}
+			{errorMessage && <p className={styles.error}>{errorMessage}</p>}
 
-			{errorMessage && (
-				<div className={styles.alertError} role="alert">
-					{errorMessage}
-				</div>
-			)}
-
-			<footer className={styles.footerBar}>
-				<div className={styles.footerGroup}>
-					{currentUser && !currentUser.isAuthor && (
-						<>
-							{!currentUser.hasSigned ? (
-								<button
-									type="button"
-									className={styles.btnPrimary}
-									onClick={() => {
-										setActionType("sign");
-										setShowConfirm(true);
-									}}
-								>
-									Podpisz uchwałę
-								</button>
-							) : (
-								<button
-									type="button"
-									className={styles.btnOutline}
-									onClick={() => {
-										setActionType("unsign");
-										setShowConfirm(true);
-									}}
-								>
-									Wycofaj podpis
-								</button>
-							)}
-						</>
-					)}
-
-					{currentUser?.isAuthor && resolution.status !== "withdrawn" && (
-						<button
-							type="button"
-							className={styles.btnOutline}
-							onClick={() => setShowWithdrawConfirm(true)}
-						>
-							<Undo2 size={15} aria-hidden="true" />
-							Wycofaj uchwałę
-						</button>
-					)}
-
-					{(currentUser?.isAuthor || isAdmin) && (
-						<button
-							type="button"
-							className={styles.btnOutline}
-							onClick={openClubToggle}
-						>
-							{currentIsClub ? "Ustaw jako osobistą" : "Oznacz jako klubową"}
-						</button>
-					)}
-				</div>
-
-				<div className={styles.footerGroup}>
+			{currentUser && (
+				<div className={styles.actionsBar}>
 					{isEditing ? (
 						<>
 							<button
 								type="button"
-								className={styles.btnPrimary}
 								onClick={handleSaveResolution}
 								disabled={saving}
+								className={styles.btnPrimary}
 							>
 								<Save size={15} aria-hidden="true" />
 								{saving ? "Zapisywanie…" : "Zapisz zmiany"}
 							</button>
 							<button
 								type="button"
-								className={styles.btnOutline}
 								onClick={cancelEditing}
 								disabled={saving}
+								className={styles.btnOutline}
 							>
 								<X size={15} aria-hidden="true" />
 								Anuluj
 							</button>
 						</>
 					) : (
-						isAdminOrCoordinator && (
-							<button
-								type="button"
-								className={styles.btnOutline}
-								onClick={startEditing}
-							>
-								<Pencil size={15} aria-hidden="true" />
-								Edytuj treść
-							</button>
-						)
-					)}
+						<>
+							{currentUser.hasSigned ? (
+								<button
+									type="button"
+									onClick={() => {
+										setActionType("unsign");
+										setShowConfirm(true);
+									}}
+									className={styles.btnOutline}
+								>
+									Wycofaj podpis
+								</button>
+							) : (
+								<button
+									type="button"
+									onClick={() => {
+										setActionType("sign");
+										setShowConfirm(true);
+									}}
+									className={styles.btnPrimary}
+								>
+									Podpisz uchwałę
+								</button>
+							)}
 
-					{(isAdmin || currentUser?.isAuthor) && (
-						<button
-							type="button"
-							className={styles.btnDanger}
-							onClick={() => setShowDeleteConfirm(true)}
-						>
-							<Trash2 size={15} aria-hidden="true" />
-							Usuń uchwałę
-						</button>
+							{(currentUser.isAuthor || isAdminOrCoordinator) && (
+								<button
+									type="button"
+									onClick={startEditing}
+									className={styles.btnOutline}
+								>
+									<Pencil size={15} aria-hidden="true" />
+									Edytuj
+								</button>
+							)}
+
+							{(currentUser.isAuthor || isAdminOrCoordinator) &&
+								resolution.status !== "withdrawn" && (
+									<button
+										type="button"
+										onClick={() => setShowWithdrawConfirm(true)}
+										className={styles.btnWarn}
+									>
+										<Undo2 size={15} aria-hidden="true" />
+										Wycofaj uchwałę
+									</button>
+								)}
+
+							{isAdmin && (
+								<button
+									type="button"
+									onClick={openClubToggle}
+									className={styles.btnOutline}
+								>
+									<Users size={15} aria-hidden="true" />
+									{currentIsClub
+										? "Ustaw jako osobistą"
+										: "Ustaw jako klubową"}
+								</button>
+							)}
+
+							{(currentUser.isAuthor || isAdmin) && (
+								<button
+									type="button"
+									onClick={() => setShowDeleteConfirm(true)}
+									className={styles.btnDanger}
+								>
+									<Trash2 size={15} aria-hidden="true" />
+									Usuń
+								</button>
+							)}
+						</>
 					)}
 				</div>
-			</footer>
-
-			{panelContext && (
-				<AmendmentPanel
-					resolutionSlug={resolution.slug || slug}
-					resolution={resolution}
-					context={panelContext}
-					amendments={panelAmendments}
-					currentUser={currentUser}
-					onClose={() => setPanelContext(null)}
-					onChanged={fetchResolution}
-				/>
 			)}
 
-			{clubToggleOpen &&
+			{panelContext &&
 				createPortal(
-					<div
-						className={styles.modalBackdrop}
-						onClick={() => !clubToggleSaving && setClubToggleOpen(false)}
-					>
-						<div className={styles.modal} onClick={(e) => e.stopPropagation()}>
-							<h3 className={styles.modalTitle}>
-								{currentIsClub
-									? "Zmiana na uchwałę osobistą"
-									: "Oznaczenie jako uchwała klubowa"}
-							</h3>
-							<p className={styles.modalText}>
-								{currentIsClub
-									? "Uchwała przestanie być oznaczona jako projekt klubowy."
-									: "Wybierz klub parlamentarny, pod którego szyldem zgłaszana jest ta uchwała."}
-							</p>
-
-							{!currentIsClub && (
-								<div className={styles.formField}>
-									<label htmlFor="club-select" className={styles.editorLabel}>
-										Klub parlamentarny
-									</label>
-									<select
-										id="club-select"
-										className={styles.select}
-										value={selectedClub}
-										onChange={(e) => setSelectedClub(e.target.value)}
-										disabled={clubToggleSaving}
-									>
-										<option value="">— Wybierz klub —</option>
-										{clubsList.map((club) => (
-											<option key={club.id ?? club.name} value={club.name}>
-												{club.name}
-											</option>
-										))}
-									</select>
-								</div>
-							)}
-
-							{clubToggleError && (
-								<p className={styles.modalError}>{clubToggleError}</p>
-							)}
-
-							<div className={styles.modalActions}>
-								<button
-									type="button"
-									className={styles.btnPrimary}
-									disabled={clubToggleSaving}
-									onClick={() => handleToggleClubStatus(!currentIsClub)}
-								>
-									{clubToggleSaving
-										? "Zapisywanie…"
-										: currentIsClub
-											? "Ustaw jako osobistą"
-											: "Zapisz jako klubową"}
-								</button>
-								<button
-									type="button"
-									className={styles.btnOutline}
-									disabled={clubToggleSaving}
-									onClick={() => setClubToggleOpen(false)}
-								>
-									Anuluj
-								</button>
-							</div>
-						</div>
-					</div>,
+					<AmendmentPanel
+						resolutionId={resolution.id}
+						context={panelContext}
+						amendments={panelAmendments}
+						currentUser={currentUser}
+						isClosed={isAmendmentClosed}
+						deadline={AMENDMENT_DEADLINE}
+						onClose={() => setPanelContext(null)}
+						onCreated={fetchResolution}
+						onUpdated={fetchResolution}
+					/>,
 					document.body,
 				)}
 
 			{showConfirm &&
 				createPortal(
-					<div
-						className={styles.modalBackdrop}
-						onClick={() => setShowConfirm(false)}
-					>
-						<div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+					<div className={styles.modalBackdrop}>
+						<div className={styles.modal}>
 							<h3 className={styles.modalTitle}>
 								{actionType === "sign"
-									? "Potwierdzenie podpisu"
-									: "Wycofanie podpisu"}
+									? "Potwierdź podpis"
+									: "Potwierdź wycofanie podpisu"}
 							</h3>
 							<p className={styles.modalText}>
 								{actionType === "sign"
-									? "Czy na pewno chcesz złożyć swój podpis pod tą uchwałą?"
-									: "Czy na pewno chcesz wycofać swój podpis spod tej uchwały?"}
+									? `Czy na pewno chcesz podpisać uchwałę „${resolution.title}”?`
+									: `Czy na pewno chcesz wycofać swój podpis pod uchwałą „${resolution.title}”?`}
 							</p>
 							<div className={styles.modalActions}>
 								<button
 									type="button"
-									className={styles.btnPrimary}
 									onClick={handleSignatureAction}
+									className={styles.btnPrimary}
 								>
-									{actionType === "sign" ? "Podpisz" : "Wycofaj podpis"}
+									Potwierdź
 								</button>
 								<button
 									type="button"
-									className={styles.btnOutline}
 									onClick={() => setShowConfirm(false)}
+									className={styles.btnOutline}
 								>
 									Anuluj
 								</button>
@@ -1457,28 +1463,25 @@ export default function ResolutionDetails() {
 
 			{showWithdrawConfirm &&
 				createPortal(
-					<div
-						className={styles.modalBackdrop}
-						onClick={() => setShowWithdrawConfirm(false)}
-					>
-						<div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+					<div className={styles.modalBackdrop}>
+						<div className={styles.modal}>
 							<h3 className={styles.modalTitle}>Wycofanie uchwały</h3>
 							<p className={styles.modalText}>
-								Czy na pewno chcesz wycofać tę uchwałę? Status zmieni się na{" "}
-								<strong>Wycofana</strong>.
+								Czy na pewno chcesz wycofać uchwałę „{resolution.title}”? Jej
+								status zmieni się na „Wycofana”.
 							</p>
 							<div className={styles.modalActions}>
 								<button
 									type="button"
-									className={styles.btnPrimary}
 									onClick={handleWithdrawResolution}
+									className={styles.btnWarn}
 								>
 									Wycofaj uchwałę
 								</button>
 								<button
 									type="button"
-									className={styles.btnOutline}
 									onClick={() => setShowWithdrawConfirm(false)}
+									className={styles.btnOutline}
 								>
 									Anuluj
 								</button>
@@ -1490,28 +1493,85 @@ export default function ResolutionDetails() {
 
 			{showDeleteConfirm &&
 				createPortal(
-					<div
-						className={styles.modalBackdrop}
-						onClick={() => setShowDeleteConfirm(false)}
-					>
-						<div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+					<div className={styles.modalBackdrop}>
+						<div className={styles.modal}>
 							<h3 className={styles.modalTitle}>Usunięcie uchwały</h3>
 							<p className={styles.modalText}>
-								Czy na pewno chcesz trwale usunąć tę uchwałę? Tej operacji nie
-								można cofnąć.
+								Czy na pewno chcesz trwale usunąć uchwałę „{resolution.title}”?
+								Tej operacji nie można cofnąć.
 							</p>
 							<div className={styles.modalActions}>
 								<button
 									type="button"
-									className={styles.btnDanger}
 									onClick={handleDeleteResolution}
+									className={styles.btnDanger}
 								>
-									Usuń trwale
+									Usuń uchwałę
 								</button>
 								<button
 									type="button"
-									className={styles.btnOutline}
 									onClick={() => setShowDeleteConfirm(false)}
+									className={styles.btnOutline}
+								>
+									Anuluj
+								</button>
+							</div>
+						</div>
+					</div>,
+					document.body,
+				)}
+
+			{clubToggleOpen &&
+				createPortal(
+					<div className={styles.modalBackdrop}>
+						<div className={styles.modal}>
+							<h3 className={styles.modalTitle}>
+								{currentIsClub
+									? "Zmiana na uchwałę osobistą"
+									: "Ustawienie jako uchwała klubowa"}
+							</h3>
+							<p className={styles.modalText}>
+								{currentIsClub
+									? `Czy zmienić „${resolution.title}” na uchwałę osobistą?`
+									: `Wybierz klub, do którego przypisać uchwałę „${resolution.title}”:`}
+							</p>
+
+							{!currentIsClub && (
+								<select
+									value={selectedClub}
+									onChange={(e) => setSelectedClub(e.target.value)}
+									className={styles.select}
+								>
+									{clubsList.map((c) => (
+										<option key={c.id ?? c.name} value={c.name}>
+											{c.name}
+										</option>
+									))}
+								</select>
+							)}
+
+							{clubToggleError && (
+								<p className={styles.error}>{clubToggleError}</p>
+							)}
+
+							<div className={styles.modalActions}>
+								<button
+									type="button"
+									disabled={clubToggleSaving}
+									onClick={() => handleToggleClubStatus(!currentIsClub)}
+									className={styles.btnPrimary}
+								>
+									{clubToggleSaving
+										? "Zapisywanie…"
+										: currentIsClub
+											? "Ustaw jako osobistą"
+											: "Ustaw jako klubową"}
+								</button>
+								<button
+									type="button"
+									disabled={clubToggleSaving}
+									onClick={() => setClubToggleOpen(false)}
+									className={styles.btnOutline}
 								>
 									Anuluj
 								</button>
@@ -1523,46 +1583,34 @@ export default function ResolutionDetails() {
 
 			{showSignatures &&
 				createPortal(
-					<div
-						className={styles.modalBackdrop}
-						onClick={() => setShowSignatures(false)}
-					>
-						<div className={styles.modal} onClick={(e) => e.stopPropagation()}>
-							<div className={styles.modalHead}>
-								<h3 className={styles.modalTitle}>
-									Podpisy pod uchwałą ({signedUsers.length})
-								</h3>
-								<button
-									type="button"
-									className={styles.iconBtn}
-									onClick={() => setShowSignatures(false)}
-									aria-label="Zamknij"
-								>
-									<X size={18} />
-								</button>
-							</div>
-
+					<div className={styles.modalBackdrop}>
+						<div className={styles.modal}>
+							<h3 className={styles.modalTitle}>
+								Podpisy pod uchwałą ({signedUsers.length})
+							</h3>
 							{signedUsers.length === 0 ? (
-								<p className={styles.modalText}>Brak podpisów.</p>
+								<p className={styles.muted}>Brak podpisów.</p>
 							) : (
 								<ul className={styles.signaturesList}>
-									{signedUsers.map((u, i) => (
-										<li key={i} className={styles.signatureItem}>
-											<div>
-												<span className={styles.signatureName}>{u.name}</span>
-												{u.club && (
-													<span className={styles.signatureClub}>
-														· {u.club}
-													</span>
-												)}
-											</div>
-											{u.type === "author" && (
-												<span className={styles.signatureBadge}>Autor</span>
+									{signedUsers.map((u, idx) => (
+										<li key={u.id ?? idx} className={styles.signatureItem}>
+											<span>{u.name}</span>
+											{u.club && (
+												<span className={styles.signatureClub}>{u.club}</span>
 											)}
 										</li>
 									))}
 								</ul>
 							)}
+							<div className={styles.modalActions}>
+								<button
+									type="button"
+									onClick={() => setShowSignatures(false)}
+									className={styles.btnOutline}
+								>
+									Zamknij
+								</button>
+							</div>
 						</div>
 					</div>,
 					document.body,

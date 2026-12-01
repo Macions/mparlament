@@ -29,7 +29,6 @@ import CreateVoting from "../features/voting/pages/CreateVoting";
 
 import Parliamentarians from "../features/parliamentarians/pages/Parliamentarians";
 import VotingDetailsPage from "../features/voting/pages/VotingDetailsPage";
-import EditVoting from "../features/voting/pages/EditVoting";
 import LiveVoting from "../features/voting/pages/LiveVoting";
 
 import { MaintenancePage } from "../components/MaintenancePage";
@@ -96,7 +95,7 @@ export default function AppRoutes() {
 				/>
 				<Route path="/finalizuj-uchwale" element={<FinalizeResolution />} />
 
-				<Route path="/glosowanie/:id/edytuj" element={<EditVoting />} />
+				<Route path="/glosowanie/:id/edytuj" element={<CreateVoting />} />
 				<Route path="/glosowanie/:id/live" element={<LiveVoting />} />
 			</Route>
 		</Routes>

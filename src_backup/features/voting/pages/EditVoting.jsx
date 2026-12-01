@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import "./CreateVoting.css";
+import "./CreateVoting.module.css";
 import {
 	Eye,
 	Lock,

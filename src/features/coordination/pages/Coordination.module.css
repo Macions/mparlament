@@ -305,20 +305,24 @@
 	.title {
 		font-size: 1.3rem;
 	}
+
 	.fieldRow {
 		flex-direction: column;
 		align-items: stretch;
 	}
+
 	.assignHeader {
 		flex-direction: column;
 		align-items: stretch;
 	}
+
 	.btnPrimary {
 		width: 100%;
 	}
 }
 
 @media (prefers-reduced-motion: reduce) {
+
 	.tab,
 	.input,
 	.select,
@@ -326,5 +330,395 @@
 	.btnGhost,
 	.btnDanger {
 		transition: none;
+	}
+}
+
+/* ───── Uchwały i poprawki ───── */
+
+.resolutionsList {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.resolutionCard {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 16px 18px;
+	border: 1px solid var(--line);
+	border-radius: 2px;
+	background: var(--paper);
+}
+
+.resolutionHead {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 16px;
+}
+
+.resolutionTitle {
+	margin: 0 0 8px;
+	font-size: 1rem;
+	font-weight: 600;
+	color: var(--ink);
+	line-height: 1.4;
+}
+
+.resolutionMeta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 16px;
+	font-size: 0.82rem;
+	color: var(--ink-soft);
+}
+
+.amendmentsBox {
+	padding-top: 12px;
+	border-top: 1px solid var(--line);
+}
+
+.amendmentsList {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.amendmentItem {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 12px 14px;
+	border: 1px solid var(--line);
+	border-left: 3px solid var(--accent);
+	border-radius: 2px;
+	background: #fff;
+}
+
+.amendmentActive {
+	border-left-color: var(--accent);
+	background: #fff;
+}
+
+.amendmentWithdrawn {
+	border-left-color: #991b1b;
+	border-style: dashed;
+	background: var(--paper-2);
+	opacity: 0.85;
+}
+
+.amendmentWithdrawn .amendmentLabel {
+	text-decoration: line-through;
+	color: var(--ink-muted);
+}
+
+.amendmentTop {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+	font-size: 0.82rem;
+}
+
+.amendmentLabel {
+	font-size: 0.85rem;
+	font-weight: 600;
+	color: var(--ink);
+}
+
+.amendmentBadge {
+	display: inline-block;
+	padding: 2px 8px;
+	border-radius: 2px;
+	font-size: 0.72rem;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.badgeNormal {
+	border: 1px solid var(--line-strong);
+	background: var(--paper-2);
+	color: var(--ink-soft);
+}
+
+.badgeWithdrawn {
+	border: 1px solid #fecaca;
+	background: #fef2f2;
+	color: #991b1b;
+}
+
+.withdrawnNotice {
+	padding: 6px 10px;
+	border-left: 2px solid #991b1b;
+	background: #fef2f2;
+	color: #991b1b;
+	font-size: 0.8rem;
+	font-weight: 500;
+}
+
+.amendmentSummary {
+	margin: 0;
+	font-size: 0.84rem;
+	color: var(--ink-soft);
+	line-height: 1.5;
+}
+
+.amendmentChanges {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.changeBlock {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 8px 10px;
+	border: 1px solid var(--line);
+	border-radius: 2px;
+	background: var(--paper);
+	font-size: 0.82rem;
+	line-height: 1.5;
+}
+
+.changeBefore span:first-child,
+.changeAfter span:first-child {
+	font-weight: 600;
+	color: var(--ink);
+}
+
+@media (max-width: 640px) {
+	.resolutionHead {
+		flex-direction: column;
+		align-items: stretch;
+	}
+}
+
+/* ───── Uchwały i poprawki ───── */
+
+.resolutionsList {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.resolutionCard {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 14px 16px;
+	border: 1px solid var(--line);
+	border-radius: 2px;
+	background: var(--paper);
+}
+
+.resolutionHead {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.resolutionMain {
+	min-width: 0;
+}
+
+.resolutionTitle {
+	margin: 0 0 6px;
+	font-size: 0.98rem;
+	font-weight: 600;
+	color: var(--ink);
+	line-height: 1.35;
+}
+
+.resolutionMeta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 14px;
+	font-size: 0.8rem;
+	color: var(--ink-soft);
+}
+
+.amendmentsBox {
+	padding-top: 10px;
+	border-top: 1px solid var(--line);
+}
+
+.amendmentsList {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.amendmentItem {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px 12px;
+	border: 1px solid var(--line);
+	border-left: 3px solid var(--accent);
+	border-radius: 2px;
+	background: #fff;
+}
+
+.amendmentWithdrawn {
+	border-left-color: #991b1b;
+	border-style: dashed;
+	background: var(--paper-2);
+	opacity: 0.72;
+}
+
+.amendmentWithdrawn .amendmentLabel {
+	text-decoration: line-through;
+	color: var(--ink-muted);
+}
+
+.amendmentTop {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.amendmentTopLeft {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.amendmentLabel {
+	font-size: 0.84rem;
+	font-weight: 600;
+	color: var(--ink);
+}
+
+.amendmentMetaText {
+	font-size: 0.78rem;
+	color: var(--ink-muted);
+}
+
+.amendmentBadge {
+	display: inline-block;
+	padding: 1px 6px;
+	border-radius: 2px;
+	font-size: 0.7rem;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.badgeNormal {
+	border: 1px solid var(--line-strong);
+	background: var(--paper-2);
+	color: var(--ink-soft);
+}
+
+.badgeWithdrawn {
+	border: 1px solid #fecaca;
+	background: #fef2f2;
+	color: #991b1b;
+}
+
+.btnMini {
+	padding: 3px 8px;
+	border: 1px solid var(--line-strong);
+	border-radius: 2px;
+	background: transparent;
+	color: var(--ink-soft);
+	font-family: inherit;
+	font-size: 0.74rem;
+	font-weight: 500;
+	cursor: pointer;
+}
+
+.btnMini:hover {
+	border-color: var(--ink);
+	color: var(--ink);
+}
+
+.withdrawnNotice {
+	padding: 5px 8px;
+	border-left: 2px solid #991b1b;
+	background: #fef2f2;
+	color: #991b1b;
+	font-size: 0.78rem;
+	font-weight: 500;
+}
+
+.amendmentDetails {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding-top: 4px;
+}
+
+.beforeAfterGrid {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 10px;
+}
+
+.boxBefore,
+.boxAfter {
+	padding: 8px 10px;
+	border: 1px solid var(--line);
+	border-radius: 2px;
+	background: var(--paper);
+}
+
+.boxBefore {
+	border-left: 2px solid #991b1b;
+}
+
+.boxAfter {
+	border-left: 2px solid #166534;
+}
+
+.boxLabel {
+	margin-bottom: 4px;
+	font-size: 0.72rem;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: var(--ink-muted);
+}
+
+.boxText {
+	font-size: 0.82rem;
+	line-height: 1.45;
+	color: var(--ink-soft);
+	white-space: pre-wrap;
+	word-break: break-word;
+	max-height: 240px;
+	overflow-y: auto;
+}
+
+.amendmentSummary {
+	margin: 0;
+	font-size: 0.82rem;
+	color: var(--ink-soft);
+}
+
+@media (max-width: 768px) {
+	.beforeAfterGrid {
+		grid-template-columns: 1fr;
+	}
+}
+
+@media (max-width: 640px) {
+	.resolutionHead {
+		flex-direction: column;
+		align-items: stretch;
 	}
 }

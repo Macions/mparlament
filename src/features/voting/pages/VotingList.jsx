@@ -5,16 +5,52 @@ import BackButton from "../../../components/PageBack";
 
 /* ─── Helpers ─── */
 
-function getVoteStatus(vote) {
+function getVoteStartValue(vote) {
+	return (
+		vote?.startTime ??
+		vote?.startDateTime ??
+		vote?.startsAt ??
+		vote?.start_time ??
+		vote?.start_at ??
+		null
+	);
+}
+
+function getVoteEndValue(vote) {
+	return (
+		vote?.endTime ??
+		vote?.endDateTime ??
+		vote?.endsAt ??
+		vote?.end_time ??
+		vote?.end_at ??
+		null
+	);
+}
+
+function parseVoteTimestamp(raw) {
+	if (raw == null || raw === "") return null;
+	if (typeof raw === "number") {
+		return Number.isFinite(raw) && raw > 0 ? raw : null;
+	}
+	const ts = new Date(raw).getTime();
+	return Number.isNaN(ts) || ts <= 0 ? null : ts;
+}
+
+function formatVoteDate(raw) {
+	const ts = parseVoteTimestamp(raw);
+	if (!ts) return "Brak daty";
+	return new Date(ts).toLocaleString("pl-PL");
+}
+
+function getVoteStatus(vote, now = Date.now()) {
 	if (vote.status === "archived") return "archived";
 	if (vote.status === "closed") return "finished";
 	if (vote.status === "finished") return "finished";
 
-	const now = Date.now();
-	const start = new Date(vote.startTime).getTime();
-	const end = new Date(vote.endTime).getTime();
+	const start = parseVoteTimestamp(getVoteStartValue(vote));
+	const end = parseVoteTimestamp(getVoteEndValue(vote));
 
-	if (Number.isNaN(start) || Number.isNaN(end)) return "upcoming";
+	if (!start || !end) return "upcoming";
 	if (now < start) return "upcoming";
 	if (now >= start && now < end) return "active";
 	return "finished";
@@ -122,7 +158,7 @@ export default function Votings() {
 				setUserId(data.id);
 				setIsAdmin(
 					data.role === "admin" ||
-						data.permissions?.includes("MANAGE_VOTINGS") === true,
+					data.permissions?.includes("MANAGE_VOTINGS") === true,
 				);
 			} catch {
 				/* ignore */
@@ -250,7 +286,7 @@ export default function Votings() {
 	}
 
 	const filteredVotes = votes.filter((vote) => {
-		const status = getVoteStatus(vote);
+		const status = getVoteStatus(vote, now);
 		if (filter === "archived") return status === "archived";
 		if (filter === "all") return status !== "archived";
 		return status === filter;
@@ -277,9 +313,8 @@ export default function Votings() {
 						<button
 							key={key}
 							type="button"
-							className={`${styles.filterBtn} ${
-								filter === key ? styles.filterBtnActive : ""
-							}`}
+							className={`${styles.filterBtn} ${filter === key ? styles.filterBtnActive : ""
+								}`}
 							onClick={() => setFilter(key)}
 						>
 							{label}
@@ -304,15 +339,17 @@ export default function Votings() {
 				) : (
 					<ul className={styles.list}>
 						{filteredVotes.map((vote) => {
-							const status = getVoteStatus(vote);
-							const end = new Date(vote.endTime).getTime();
+							const status = getVoteStatus(vote, now);
+							const startRaw = getVoteStartValue(vote);
+							const endRaw = getVoteEndValue(vote);
+							const end = parseVoteTimestamp(endRaw) ?? 0;
 							const remainingSec = Math.max(0, Math.floor((end - now) / 1000));
 							const result = status === "finished" ? getResult(vote) : null;
+							const canManage = canManageVote(vote);
 							const canEdit =
-								canManageVote(vote) &&
-								(status === "active" || status === "upcoming");
-							const canArchive = canManageVote(vote) && status === "finished";
-							const canActivate = canManageVote(vote) && status === "upcoming";
+								canManage && (status === "active" || status === "upcoming");
+							const canArchive = canManage && status === "finished";
+							const canActivate = canManage && status === "upcoming";
 
 							return (
 								<li key={vote.id} className={styles.item}>
@@ -328,9 +365,9 @@ export default function Votings() {
 											<p className={styles.itemDesc}>{vote.description}</p>
 										)}
 										<p className={styles.itemDates}>
-											Start: {new Date(vote.startTime).toLocaleString("pl-PL")}
+											Start: {formatVoteDate(startRaw)}
 											{" · "}
-											Koniec: {new Date(vote.endTime).toLocaleString("pl-PL")}
+											Koniec: {formatVoteDate(endRaw)}
 										</p>
 										{status === "active" && (
 											<p className={styles.itemLive}>
@@ -377,7 +414,7 @@ export default function Votings() {
 											</button>
 										)}
 
-										{status === "active" && canEdit && (
+										{status === "active" && canManage && (
 											<button
 												type="button"
 												className={`${styles.btn} ${styles.btnDanger}`}
@@ -407,7 +444,7 @@ export default function Votings() {
 											Szczegóły
 										</Link>
 
-										{canEdit && status === "active" && (
+										{canEdit && (
 											<Link
 												to={`/glosowanie/${vote.id}/edytuj`}
 												className={`${styles.btn} ${styles.btnGhost}`}
@@ -423,7 +460,6 @@ export default function Votings() {
 				)}
 			</div>
 
-			{/* Modale — zostawiam logikę, upraszczam strukturę */}
 			{showArchiveModal && (
 				<div
 					className={styles.modalOverlay}
@@ -487,7 +523,7 @@ export default function Votings() {
 									step="1"
 									value={activationStartDelay}
 									onChange={(e) =>
-										setActivationStartDelay(parseInt(e.target.value) || 0)
+										setActivationStartDelay(parseInt(e.target.value, 10) || 0)
 									}
 									className={styles.input}
 								/>

@@ -35,6 +35,7 @@ export default function AmendmentPanel({
 	amendments = [],
 	currentUser,
 	isAdminOrCoordinator = false,
+	isClosed = false,
 	onCreated,
 	onUpdated,
 }) {
@@ -73,6 +74,12 @@ export default function AmendmentPanel({
 					: (context?.articleNumber ?? "");
 
 	useEffect(() => {
+		if (isClosed) {
+			setShowForm(false);
+		}
+	}, [isClosed]);
+
+	useEffect(() => {
 		if (!isOpen) {
 			setShowForm(false);
 			setBefore("");
@@ -83,7 +90,7 @@ export default function AmendmentPanel({
 			setError("");
 			setWithdrawingId(null);
 		} else {
-			if (isNewChapter) {
+			if (isNewChapter && !isClosed) {
 				setShowForm(true);
 				setBefore("");
 				setAfter("");
@@ -95,21 +102,26 @@ export default function AmendmentPanel({
 				setNewChapterSubtitle("");
 				setNewChapterArticles("");
 			} else if (isTitle) {
+				setShowForm(false);
 				setBefore(initialTitleText);
 				setAfter("");
 			} else if (isChapter) {
+				setShowForm(false);
 				setBefore(chapterFullTitle);
 				setAfter("");
 			} else if (isPoint) {
+				setShowForm(false);
 				setBefore(context?.pointText ?? "");
 				setAfter("");
 			} else {
+				setShowForm(false);
 				setBefore(context?.articleText ?? "");
 				setAfter("");
 			}
 		}
 	}, [
 		isOpen,
+		isClosed,
 		context,
 		isTitle,
 		isNewChapter,
@@ -130,6 +142,10 @@ export default function AmendmentPanel({
 
 	const handleSubmit = async (e) => {
 		e.preventDefault();
+		if (isClosed) {
+			setError("Dodawanie poprawek jest zablokowane po upływie terminu.");
+			return;
+		}
 		setSaving(true);
 		setError("");
 		try {
@@ -433,7 +449,7 @@ export default function AmendmentPanel({
 						</ul>
 					)}
 
-					{currentUser && !showForm && (
+					{currentUser && !showForm && !isClosed && (
 						<button
 							type="button"
 							className={styles.addBtn}
@@ -443,7 +459,13 @@ export default function AmendmentPanel({
 						</button>
 					)}
 
-					{showForm && (
+					{isClosed && (
+						<p className={styles.empty}>
+							Dodawanie nowych poprawek jest zablokowane.
+						</p>
+					)}
+
+					{showForm && !isClosed && (
 						<form className={styles.form} onSubmit={handleSubmit}>
 							{isNewChapter ? (
 								<>
@@ -516,7 +538,7 @@ export default function AmendmentPanel({
 								<button
 									type="submit"
 									className={styles.btnPrimary}
-									disabled={saving}
+									disabled={saving || isClosed}
 								>
 									{saving ? "Zapisywanie…" : "Zapisz poprawkę"}
 								</button>

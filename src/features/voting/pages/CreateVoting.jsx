@@ -1,53 +1,184 @@
-import React, { useState, useRef, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
-import "./CreateVoting.css";
+import React, { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import styles from "./CreateVoting.module.css";
 import {
 	Eye,
 	EyeOff,
-	Lock,
-	Unlock,
 	X,
 	Plus,
 	Check,
 	ArrowLeft,
 	ArrowRight,
 	Trash2,
-	GripVertical,
+	Pencil,
+	ChevronUp,
+	ChevronDown,
+	FileText,
+	Users,
+	Clock,
+	Vote,
+	RefreshCw,
+	UserMinus,
+	UserPlus,
 } from "lucide-react";
 
-const getStatusLabel = (status) => {
-	const statusMap = {
-		pending: "Oczekująca",
-		accepted: "Przyjęta",
-		rejected: "Odrzucona",
-		withdrawn: "Wycofana",
-		active: "Aktywna",
-		inactive: "Nieaktywna",
-		archived: "Zarchiwizowana",
-	};
-	return statusMap[status] || status || "Nieznany";
+const STATUS_LABEL_MAP = {
+	pending: "Oczekująca",
+	accepted: "Przyjęta",
+	rejected: "Odrzucona",
+	withdrawn: "Wycofana",
+	active: "Aktywna",
+	inactive: "Nieaktywna",
+	archived: "Zarchiwizowana",
 };
 
-const getStatusColor = (status) => {
-	const colorMap = {
-		pending: { bg: "#fff3cd", color: "#856404" },
-		accepted: { bg: "#d4edda", color: "#155724" },
-		rejected: { bg: "#f8d7da", color: "#721c24" },
-		withdrawn: { bg: "#e2e3e5", color: "#383d41" },
-		active: { bg: "#cce5ff", color: "#004085" },
-		inactive: { bg: "#e2e3e5", color: "#383d41" },
-		archived: { bg: "#d6d8db", color: "#383d41" },
-	};
-	return colorMap[status] || { bg: "#e9ecef", color: "#495057" };
+const STATUS_COLOR_MAP = {
+	pending: { bg: "#f5ecd7", color: "#7a5514", border: "#e5d4ad" },
+	accepted: { bg: "#e7f0e8", color: "#2f5c3a", border: "#c7dec9" },
+	rejected: { bg: "#f4e6e2", color: "#8a2f24", border: "#e0c8c1" },
+	withdrawn: { bg: "#edeae3", color: "#4d473e", border: "#d9d3c8" },
+	active: { bg: "#e7eef6", color: "#264b73", border: "#c5d5e6" },
+	inactive: { bg: "#edeae3", color: "#5e574d", border: "#d9d3c8" },
+	archived: { bg: "#edeae3", color: "#4d473e", border: "#d9d3c8" },
 };
+
+const CATEGORY_LABELS = {
+	resolution: "Uchwała",
+	amendment: "Poprawka",
+	law: "Ustawa",
+	budget: "Budżet",
+	committee: "Komisja",
+	other: "Inne",
+};
+
+const STEPS = [
+	{ id: 1, title: "Podstawy" },
+	{ id: 2, title: "Odbiorcy" },
+	{ id: 3, title: "Termin" },
+	{ id: 4, title: "Treść i typ" },
+	{ id: 5, title: "Podsumowanie" },
+];
+
+const getStatusLabel = (status) =>
+	STATUS_LABEL_MAP[status] || status || "Nieznany";
+
+const getStatusBadgeStyle = (status) => {
+	const c = STATUS_COLOR_MAP[status] || {
+		bg: "#edeae3",
+		color: "#4d473e",
+		border: "#d9d3c8",
+	};
+	return {
+		backgroundColor: c.bg,
+		color: c.color,
+		borderColor: c.border,
+	};
+};
+
+function safeGetStorage(key) {
+	try {
+		return localStorage.getItem(key);
+	} catch {
+		return null;
+	}
+}
+
+function extractToken() {
+	const extract = (val) => {
+		if (!val) return null;
+		try {
+			const parsed = JSON.parse(val);
+			if (typeof parsed === "string") return parsed.trim() || null;
+			return (
+				(typeof parsed?.token === "string" && parsed.token.trim()) ||
+				(typeof parsed?.accessToken === "string" && parsed.accessToken.trim()) ||
+				null
+			);
+		} catch {
+			return String(val).trim() || null;
+		}
+	};
+
+	return (
+		extract(safeGetStorage("token")) ||
+		extract(safeGetStorage("accessToken")) ||
+		extract(safeGetStorage("user"))
+	);
+}
+
+function extractArray(payload, keys = []) {
+	if (Array.isArray(payload)) return payload;
+	if (!payload || typeof payload !== "object") return [];
+	for (const key of ["data", "items", ...keys]) {
+		if (Array.isArray(payload[key])) return payload[key];
+	}
+	const foundArray = Object.values(payload).find((v) => Array.isArray(v));
+	return foundArray || [];
+}
+
+function normalizeText(value) {
+	return String(value || "").trim().toLowerCase();
+}
+
+function parseEmailList(raw) {
+	return String(raw || "")
+		.split(/[\s,;]+/)
+		.map((s) => s.trim())
+		.filter(Boolean);
+}
+
+function newQuestionId() {
+	return `q_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function toIsoFromLocalInput(localValue) {
+	if (!localValue || typeof localValue !== "string") return null;
+	const parsed = new Date(localValue);
+	return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+function toLocalInputValue(rawDate) {
+	if (!rawDate) return "";
+	const d = new Date(rawDate);
+	if (Number.isNaN(d.getTime()) || d.getTime() <= 0) return "";
+	const offsetMs = d.getTimezoneOffset() * 60000;
+	return new Date(d.getTime() - offsetMs).toISOString().slice(0, 16);
+}
+
+function extractVoteRecord(payload) {
+	if (!payload || typeof payload !== "object") return null;
+	if (payload.voting && typeof payload.voting === "object") return payload.voting;
+	if (payload.vote && typeof payload.vote === "object") return payload.vote;
+	if (payload.data && typeof payload.data === "object" && !Array.isArray(payload.data)) {
+		return payload.data;
+	}
+	return payload;
+}
 
 export default function CreateVoting() {
 	const navigate = useNavigate();
+	const { id: votingId } = useParams();
+	const isEditMode = Boolean(votingId);
+
 	const fileInputRef = useRef(null);
+	const [token] = useState(() => extractToken());
+
+	const authHeaders = useMemo(
+		() => ({
+			"Content-Type": "application/json",
+			...(token ? { Authorization: `Bearer ${token}` } : {}),
+		}),
+		[token],
+	);
+
+	const authHeadersRef = useRef(authHeaders);
+	authHeadersRef.current = authHeaders;
 
 	const [currentStep, setCurrentStep] = useState(1);
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [submitError, setSubmitError] = useState("");
+	const [loadError, setLoadError] = useState("");
+	const [loading, setLoading] = useState(true);
 
 	const [formData, setFormData] = useState({
 		title: "",
@@ -56,13 +187,14 @@ export default function CreateVoting() {
 		votingMode: "single",
 		questions: [],
 		recipientsType: "all",
+		selectedSessionId: "",
 		selectedGroups: [],
 		selectedMembers: [],
 		startDateTime: "",
 		endDateTime: "",
 		durationType: "datetime",
 		durationDays: 0,
-		durationHours: 0,
+		durationHours: 2,
 		durationMinutes: 0,
 		linkedItemType: "none",
 		linkedItemId: "",
@@ -72,28 +204,32 @@ export default function CreateVoting() {
 		isAnonymous: false,
 	});
 
+	const [sessions, setSessions] = useState([]);
+	const [presentCandidates, setPresentCandidates] = useState([]);
+	const [loadingPresent, setLoadingPresent] = useState(false);
+	const [presentError, setPresentError] = useState("");
+
 	const [groups, setGroups] = useState([]);
 	const [members, setMembers] = useState([]);
 	const [resolutions, setResolutions] = useState([]);
 	const [amendments, setAmendments] = useState([]);
-	const [loading, setLoading] = useState(true);
 	const [users, setUsers] = useState([]);
-	const [error, setError] = useState("");
-	const [searchQueryManagers, setSearchQueryManagers] = useState("");
+
+	const usersRef = useRef(users);
+	usersRef.current = users;
 
 	const [errors, setErrors] = useState({});
-	const [searchQuery, setSearchQuery] = useState("");
+	const [groupSearch, setGroupSearch] = useState("");
+	const [resolutionSearch, setResolutionSearch] = useState("");
+	const [managerSearch, setManagerSearch] = useState("");
 
-	// NOWE: pole tekstowe na maile zamiast listy członków
 	const [memberEmailsInput, setMemberEmailsInput] = useState("");
 	const [unmatchedEmails, setUnmatchedEmails] = useState([]);
-
-	const token = localStorage.getItem("token");
+	const [addedFeedback, setAddedFeedback] = useState("");
 
 	const [selectedResolution, setSelectedResolution] = useState("");
 	const [selectedAmendment, setSelectedAmendment] = useState("");
 
-	// ---- Nowe stany dla trybu zbiorczego ----
 	const [editingQuestionId, setEditingQuestionId] = useState(null);
 	const [questionDraft, setQuestionDraft] = useState({
 		text: "",
@@ -103,44 +239,680 @@ export default function CreateVoting() {
 	});
 	const [questionErrors, setQuestionErrors] = useState({});
 
-	const newQuestionId = () =>
-		`q_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+	const resolveAttendanceUserId = useCallback((row, usersList) => {
+		if (row?.userId != null) return row.userId;
+		if (row?.user?.id != null) return row.user.id;
 
-	const getAmendmentsForResolution = (resolutionId) => {
-		if (!resolutionId) return [];
-		const amendmentsArray = Array.isArray(amendments) ? amendments : [];
-		return amendmentsArray.filter((a) => {
-			const matchesResolution = String(a.resolutionId) === String(resolutionId);
-			const isPending = a.status === "pending";
-			return matchesResolution && isPending;
-		});
-	};
+		const sourceUsers = Array.isArray(usersList) ? usersList : [];
+		const rowEmail = normalizeText(row?.email || row?.user?.email);
+		if (rowEmail) {
+			const byEmail = sourceUsers.find((u) => {
+				const fields = [u.email, u.mail, u.username]
+					.filter(Boolean)
+					.map(normalizeText);
+				return fields.includes(rowEmail);
+			});
+			if (byEmail) return byEmail.id;
+		}
 
-	const getAllAmendmentsForResolution = (resolutionId) => {
+		const rowName = normalizeText(row?.name || row?.user?.name);
+		if (rowName) {
+			const byName = sourceUsers.find(
+				(u) => normalizeText(u.name) === rowName,
+			);
+			if (byName) return byName.id;
+		}
+
+		return null;
+	}, []);
+
+	const loadPresentForSession = useCallback(
+		async (sessionId, preserveExistingIds = null, usersOverride = null) => {
+			if (!sessionId) {
+				setPresentCandidates([]);
+				setPresentError("");
+				return;
+			}
+
+			setLoadingPresent(true);
+			setPresentError("");
+
+			try {
+				const res = await fetch(
+					`/api/attendance?sessionId=${encodeURIComponent(sessionId)}`,
+					{ headers: authHeadersRef.current },
+				);
+
+				if (!res.ok) {
+					const data = await res.json().catch(() => ({}));
+					throw new Error(
+						data.message || `Nie udało się pobrać frekwencji (${res.status}).`,
+					);
+				}
+
+				const data = await res.json().catch(() => ({}));
+				const rawRows = Array.isArray(data?.rows)
+					? data.rows
+					: extractArray(data, ["rows", "attendance"]);
+
+				const presentOnly = rawRows.filter(
+					(r) => r.status === "present" || r.status === "late",
+				);
+
+				const effectiveUsers = usersOverride ?? usersRef.current;
+
+				const mapped = presentOnly
+					.map((r, index) => {
+						const resolvedId = resolveAttendanceUserId(r, effectiveUsers);
+						const fallbackId = resolvedId ?? r.id ?? `att_${index}`;
+						return {
+							id: fallbackId,
+							hasSystemUserId: resolvedId != null,
+							name:
+								r.name ||
+								r.user?.name ||
+								r.email ||
+								`Użytkownik #${fallbackId}`,
+							club: r.club || r.user?.club || "",
+							status: r.status,
+						};
+					})
+					.filter((item) => item.hasSystemUserId);
+
+				const uniqueById = [];
+				const seen = new Set();
+				for (const item of mapped) {
+					if (!seen.has(item.id)) {
+						seen.add(item.id);
+						uniqueById.push(item);
+					}
+				}
+
+				setPresentCandidates(uniqueById);
+				setFormData((prev) => ({
+					...prev,
+					selectedMembers: Array.isArray(preserveExistingIds)
+						? preserveExistingIds
+						: uniqueById.map((u) => u.id),
+				}));
+				setErrors((prev) => ({ ...prev, recipients: undefined }));
+			} catch (err) {
+				setPresentError(
+					err.message || "Błąd podczas pobierania listy obecnych.",
+				);
+				setPresentCandidates([]);
+				if (!Array.isArray(preserveExistingIds)) {
+					setFormData((prev) => ({ ...prev, selectedMembers: [] }));
+				}
+			} finally {
+				setLoadingPresent(false);
+			}
+		},
+		[resolveAttendanceUserId],
+	);
+
+	const loadPresentRef = useRef(loadPresentForSession);
+	loadPresentRef.current = loadPresentForSession;
+
+	useEffect(() => {
+		let active = true;
+		const headers = authHeadersRef.current;
+
+		async function fetchInitialData() {
+			setLoading(true);
+			setLoadError("");
+
+			try {
+				const requests = [
+					fetch("/api/groups", { headers }),
+					fetch("/api/members", { headers }),
+					fetch("/api/users", { headers }),
+					fetch("/api/resolutions", { headers }),
+					fetch("/api/amendments", { headers }),
+					fetch("/api/sessions", { headers }),
+				];
+
+				if (isEditMode && votingId) {
+					requests.push(
+						fetch(`/api/votings/${encodeURIComponent(votingId)}`, {
+							headers,
+						}),
+					);
+				}
+
+				const [
+					groupsRes,
+					membersRes,
+					usersRes,
+					resolutionsRes,
+					amendmentsRes,
+					sessionsRes,
+					votingRes,
+				] = await Promise.all(requests);
+
+				let loadedUsers = [];
+				let loadedAmendments = [];
+				let loadedSessions = [];
+
+				if (groupsRes.ok) {
+					const d = await groupsRes.json().catch(() => ({}));
+					if (active) setGroups(extractArray(d, ["groups"]));
+				}
+				if (membersRes.ok) {
+					const d = await membersRes.json().catch(() => ({}));
+					if (active) setMembers(extractArray(d, ["members"]));
+				}
+				if (usersRes.ok) {
+					const d = await usersRes.json().catch(() => ({}));
+					loadedUsers = extractArray(d, ["users"]);
+					if (active) setUsers(loadedUsers);
+				}
+				if (resolutionsRes.ok) {
+					const d = await resolutionsRes.json().catch(() => ({}));
+					if (active) setResolutions(extractArray(d, ["resolutions"]));
+				}
+				if (amendmentsRes.ok) {
+					const d = await amendmentsRes.json().catch(() => ({}));
+					loadedAmendments = extractArray(d, ["amendments"]);
+					if (active) setAmendments(loadedAmendments);
+				}
+
+				if (sessionsRes.ok) {
+					const d = await sessionsRes.json().catch(() => ({}));
+					loadedSessions = extractArray(d, ["sessions"]);
+				} else {
+					const coordRes = await fetch("/api/coordination/sessions", {
+						headers,
+					});
+					if (coordRes.ok) {
+						const d = await coordRes.json().catch(() => ({}));
+						loadedSessions = extractArray(d, ["sessions"]);
+					}
+				}
+
+				if (active) setSessions(loadedSessions);
+
+				if (isEditMode && votingRes) {
+					if (!votingRes.ok) {
+						const errData = await votingRes.json().catch(() => ({}));
+						throw new Error(
+							errData.message ||
+							`Nie udało się pobrać głosowania do edycji (${votingRes.status}).`,
+						);
+					}
+
+					const rawVoting = await votingRes.json().catch(() => ({}));
+					const vote = extractVoteRecord(rawVoting);
+					if (!vote) {
+						throw new Error("Nieprawidłowy format danych głosowania.");
+					}
+
+					const startRaw =
+						vote.startTime ??
+						vote.startDateTime ??
+						vote.startsAt ??
+						vote.start_time ??
+						vote.start_at ??
+						"";
+					const endRaw =
+						vote.endTime ??
+						vote.endDateTime ??
+						vote.endsAt ??
+						vote.end_time ??
+						vote.end_at ??
+						"";
+
+					const rawRecipientsType =
+						vote.recipientsType ?? vote.recipients_type ?? "all";
+					const normalizedRecipientsType = [
+						"all",
+						"groups",
+						"individual",
+						"session_present",
+					].includes(rawRecipientsType)
+						? rawRecipientsType
+						: "all";
+
+					const rawGroups = Array.isArray(vote.selectedGroups)
+						? vote.selectedGroups
+						: Array.isArray(vote.groups)
+							? vote.groups
+							: [];
+
+					const rawMembers = Array.isArray(vote.selectedMembers)
+						? vote.selectedMembers
+						: Array.isArray(vote.members)
+							? vote.members
+							: Array.isArray(vote.recipients)
+								? vote.recipients
+								: [];
+
+					const rawSessionId =
+						vote.sessionId ??
+						vote.session_id ??
+						(loadedSessions[0] ? String(loadedSessions[0].id) : "");
+
+					const rawLinkedType =
+						vote.linkedItemType ?? vote.linked_item_type ?? "none";
+					const rawLinkedId =
+						vote.linkedItemId ?? vote.linked_item_id ?? "";
+
+					let inferredResolutionId = "";
+					let inferredAmendmentId = "";
+
+					if (rawLinkedType === "resolution" && rawLinkedId) {
+						inferredResolutionId = String(rawLinkedId);
+					} else if (rawLinkedType === "amendment" && rawLinkedId) {
+						inferredAmendmentId = String(rawLinkedId);
+						const foundAmd = loadedAmendments.find(
+							(a) => String(a.id) === String(rawLinkedId),
+						);
+						if (foundAmd) {
+							inferredResolutionId = String(
+								foundAmd.resolutionId ?? foundAmd.resolution_id ?? "",
+							);
+						}
+					}
+
+					const normalizedQuestions = Array.isArray(vote.questions)
+						? vote.questions.map((q, idx) => ({
+							id: q.id || `q_edit_${idx}`,
+							text: q.text || q.title || "",
+							linkedItemType:
+								q.linkedItemType || q.linked_item_type || "none",
+							linkedItemId: String(q.linkedItemId ?? q.linked_item_id ?? ""),
+							resolutionId: String(q.resolutionId ?? q.resolution_id ?? ""),
+						}))
+						: [];
+
+					if (active) {
+						setSelectedResolution(inferredResolutionId);
+						setSelectedAmendment(inferredAmendmentId);
+
+						setFormData({
+							title: vote.title || "",
+							description: vote.description || "",
+							category: vote.category || "",
+							votingMode:
+								vote.votingMode === "batch" || vote.voting_mode === "batch"
+									? "batch"
+									: "single",
+							questions: normalizedQuestions,
+							recipientsType: normalizedRecipientsType,
+							selectedSessionId: rawSessionId ? String(rawSessionId) : "",
+							selectedGroups: rawGroups,
+							selectedMembers: rawMembers,
+							startDateTime: toLocalInputValue(startRaw),
+							endDateTime: toLocalInputValue(endRaw),
+							durationType:
+								vote.durationType === "duration" ? "duration" : "datetime",
+							durationDays: Number(vote.durationDays) || 0,
+							durationHours: Number(vote.durationHours) || 2,
+							durationMinutes: Number(vote.durationMinutes) || 0,
+							linkedItemType: rawLinkedType,
+							linkedItemId: rawLinkedId ? String(rawLinkedId) : "",
+							attachments: Array.isArray(vote.attachments)
+								? vote.attachments
+								: [],
+							applicant: vote.applicant || "",
+							managers: Array.isArray(vote.managers) ? vote.managers : [],
+							isAnonymous: Boolean(vote.isAnonymous ?? vote.anonymous ?? false),
+						});
+					}
+
+					if (
+						normalizedRecipientsType === "session_present" &&
+						rawSessionId &&
+						active
+					) {
+						await loadPresentRef.current(
+							String(rawSessionId),
+							rawMembers,
+							loadedUsers,
+						);
+					}
+				} else if (loadedSessions.length > 0 && active) {
+					setFormData((prev) => ({
+						...prev,
+						selectedSessionId:
+							prev.selectedSessionId || String(loadedSessions[0].id),
+					}));
+				}
+
+				if (!groupsRes.ok && !membersRes.ok && !usersRes.ok && active) {
+					setLoadError(
+						"Nie udało się pobrać części danych z serwera. Sprawdź połączenie lub uprawnienia.",
+					);
+				}
+			} catch (err) {
+				if (active) {
+					setLoadError(err.message || "Błąd podczas ładowania danych.");
+				}
+			} finally {
+				setLoading(false);
+			}
+		}
+
+		fetchInitialData();
+		return () => {
+			active = false;
+		};
+	}, [isEditMode, votingId]);
+
+	const computedEndDate = useMemo(() => {
+		if (!formData.startDateTime) return null;
+		const start = new Date(formData.startDateTime);
+		if (Number.isNaN(start.getTime())) return null;
+
+		if (formData.durationType === "datetime") {
+			if (!formData.endDateTime) return null;
+			const end = new Date(formData.endDateTime);
+			return Number.isNaN(end.getTime()) ? null : end;
+		}
+
+		const totalMinutes =
+			(Number(formData.durationDays) || 0) * 1440 +
+			(Number(formData.durationHours) || 0) * 60 +
+			(Number(formData.durationMinutes) || 0);
+
+		if (totalMinutes <= 0) return null;
+		return new Date(start.getTime() + totalMinutes * 60 * 1000);
+	}, [
+		formData.startDateTime,
+		formData.endDateTime,
+		formData.durationType,
+		formData.durationDays,
+		formData.durationHours,
+		formData.durationMinutes,
+	]);
+
+	const getPendingAmendmentsForResolution = (resolutionId) => {
 		if (!resolutionId) return [];
-		const amendmentsArray = Array.isArray(amendments) ? amendments : [];
-		return amendmentsArray.filter(
-			(a) => String(a.resolutionId) === String(resolutionId),
+		return amendments.filter(
+			(a) =>
+				String(a.resolutionId ?? a.resolution_id) === String(resolutionId) &&
+				(!a.status || a.status === "pending"),
 		);
 	};
 
-	const getFilteredManagers = () => {
-		if (!searchQueryManagers.trim()) return users;
+	const filteredGroups = useMemo(() => {
+		const q = groupSearch.trim().toLowerCase();
+		if (!q) return groups;
+		return groups.filter((g) =>
+			String(g.name || "")
+				.toLowerCase()
+				.includes(q),
+		);
+	}, [groups, groupSearch]);
+
+	const filteredResolutions = useMemo(() => {
+		const q = resolutionSearch.trim().toLowerCase();
+		if (!q) return resolutions;
+		return resolutions.filter((r) =>
+			String(r.title || "")
+				.toLowerCase()
+				.includes(q),
+		);
+	}, [resolutions, resolutionSearch]);
+
+	const filteredManagers = useMemo(() => {
+		const q = managerSearch.trim().toLowerCase();
+		if (!q) return users;
 		return users.filter(
-			(user) =>
-				user.name?.toLowerCase().includes(searchQueryManagers.toLowerCase()) ||
-				user.role?.toLowerCase().includes(searchQueryManagers.toLowerCase()) ||
-				user.group?.toLowerCase().includes(searchQueryManagers.toLowerCase()),
+			(u) =>
+				String(u.name || "")
+					.toLowerCase()
+					.includes(q) ||
+				String(u.email || "")
+					.toLowerCase()
+					.includes(q) ||
+				String(u.role || "")
+					.toLowerCase()
+					.includes(q),
 		);
+	}, [users, managerSearch]);
+
+	const validateStep = (step) => {
+		const nextErrors = {};
+
+		if (step === 1) {
+			if (!formData.title.trim()) {
+				nextErrors.title = "Podaj tytuł głosowania.";
+			}
+			if (!formData.category) {
+				nextErrors.category = "Wybierz kategorię.";
+			}
+			if (!formData.votingMode) {
+				nextErrors.votingMode = "Wybierz tryb głosowania.";
+			}
+		}
+
+		if (step === 2) {
+			if (
+				formData.recipientsType === "groups" &&
+				formData.selectedGroups.length === 0
+			) {
+				nextErrors.recipients = "Wybierz co najmniej jedną grupę lub komisję.";
+			}
+			if (
+				formData.recipientsType === "individual" &&
+				formData.selectedMembers.length === 0
+			) {
+				nextErrors.recipients =
+					"Dodaj co najmniej jedną osobę po adresie e-mail.";
+			}
+			if (formData.recipientsType === "session_present") {
+				if (!formData.selectedSessionId) {
+					nextErrors.recipients = "Wybierz posiedzenie.";
+				} else if (formData.selectedMembers.length === 0) {
+					nextErrors.recipients =
+						"Lista uprawnionych obecnych jest pusta. Pobierz obecnych lub przywróć osoby.";
+				}
+			}
+		}
+
+		if (step === 3) {
+			if (!formData.startDateTime) {
+				nextErrors.startDateTime = "Podaj datę i godzinę rozpoczęcia.";
+			}
+			if (formData.durationType === "datetime") {
+				if (!formData.endDateTime) {
+					nextErrors.endDateTime = "Podaj datę i godzinę zakończenia.";
+				} else if (
+					formData.startDateTime &&
+					new Date(formData.endDateTime) <= new Date(formData.startDateTime)
+				) {
+					nextErrors.endDateTime =
+						"Data zakończenia musi być późniejsza niż data rozpoczęcia.";
+				}
+			}
+			if (formData.durationType === "duration" && !computedEndDate) {
+				nextErrors.duration = "Ustaw czas trwania większy niż 0 minut.";
+			}
+		}
+
+		if (step === 4) {
+			if (formData.votingMode === "single") {
+				if (formData.linkedItemType === "resolution" && !formData.linkedItemId) {
+					nextErrors.linkedItem = "Wybierz uchwałę z listy.";
+				}
+				if (formData.linkedItemType === "amendment") {
+					if (!selectedResolution) {
+						nextErrors.linkedItem = "Najpierw wybierz uchwałę.";
+					} else if (!formData.linkedItemId) {
+						nextErrors.linkedItem = "Wybierz poprawkę przypisaną do uchwały.";
+					}
+				}
+			} else {
+				if (!formData.questions || formData.questions.length === 0) {
+					nextErrors.questions =
+						"Dodaj co najmniej jedno pytanie do głosowania zbiorczego.";
+				}
+			}
+		}
+
+		setErrors(nextErrors);
+		return Object.keys(nextErrors).length === 0;
 	};
 
-	const handleManagerToggle = (memberId) => {
+	const goToStep = (targetStep) => {
+		setSubmitError("");
+		if (targetStep <= currentStep) {
+			setCurrentStep(targetStep);
+			return;
+		}
+		for (let s = currentStep; s < targetStep; s += 1) {
+			if (!validateStep(s)) {
+				setCurrentStep(s);
+				return;
+			}
+		}
+		setCurrentStep(targetStep);
+	};
+
+	const handleNextStep = () => {
+		setSubmitError("");
+		if (validateStep(currentStep)) {
+			setCurrentStep((prev) => Math.min(prev + 1, 5));
+		}
+	};
+
+	const handlePrevStep = () => {
+		setSubmitError("");
+		setCurrentStep((prev) => Math.max(prev - 1, 1));
+	};
+
+	const handleRecipientsTypeChange = (type) => {
+		setPresentError("");
+		setErrors((prev) => ({ ...prev, recipients: undefined }));
+
+		if (type === "session_present") {
+			const defaultSession =
+				formData.selectedSessionId || (sessions[0] ? String(sessions[0].id) : "");
+			setFormData((prev) => ({
+				...prev,
+				recipientsType: type,
+				selectedSessionId: defaultSession,
+				selectedGroups: [],
+				selectedMembers: [],
+			}));
+			setPresentCandidates([]);
+			if (defaultSession) {
+				loadPresentForSession(defaultSession);
+			}
+			return;
+		}
+
+		setFormData((prev) => ({
+			...prev,
+			recipientsType: type,
+			selectedGroups: [],
+			selectedMembers: [],
+		}));
+		setPresentCandidates([]);
+		setMemberEmailsInput("");
+		setUnmatchedEmails([]);
+		setAddedFeedback("");
+	};
+
+	const handleSessionChange = (sessionId) => {
+		setFormData((prev) => ({
+			...prev,
+			selectedSessionId: sessionId,
+			selectedMembers: [],
+		}));
+		setPresentCandidates([]);
+		if (sessionId) {
+			loadPresentForSession(sessionId);
+		}
+	};
+
+	const handleTogglePresentCandidate = (userId) => {
 		setFormData((prev) => {
-			const newManagers = prev.managers?.includes(memberId)
-				? prev.managers.filter((id) => id !== memberId)
-				: [...(prev.managers || []), memberId];
-			return { ...prev, managers: newManagers };
+			const exists = prev.selectedMembers.includes(userId);
+			return {
+				...prev,
+				selectedMembers: exists
+					? prev.selectedMembers.filter((id) => id !== userId)
+					: [...prev.selectedMembers, userId],
+			};
 		});
+		setErrors((prev) => ({ ...prev, recipients: undefined }));
+	};
+
+	const handleGroupToggle = (groupId) => {
+		setFormData((prev) => {
+			const exists = prev.selectedGroups.includes(groupId);
+			return {
+				...prev,
+				selectedGroups: exists
+					? prev.selectedGroups.filter((id) => id !== groupId)
+					: [...prev.selectedGroups, groupId],
+			};
+		});
+		setErrors((prev) => ({ ...prev, recipients: undefined }));
+	};
+
+	const findUserByEmail = (email) => {
+		const target = normalizeText(email);
+		return users.find((u) => {
+			const fields = [u.email, u.mail, u.username]
+				.filter(Boolean)
+				.map(normalizeText);
+			return fields.includes(target);
+		});
+	};
+
+	const handleAddMembersFromEmails = () => {
+		const parsed = parseEmailList(memberEmailsInput);
+		if (parsed.length === 0) return;
+
+		const matchedIds = [];
+		const missing = [];
+
+		for (const rawEmail of parsed) {
+			const user = findUserByEmail(rawEmail);
+			if (user) {
+				matchedIds.push(user.id);
+			} else {
+				missing.push(rawEmail);
+			}
+		}
+
+		setFormData((prev) => {
+			const uniqueIds = Array.from(
+				new Set([...prev.selectedMembers, ...matchedIds]),
+			);
+			return { ...prev, selectedMembers: uniqueIds };
+		});
+
+		setUnmatchedEmails(missing);
+		setMemberEmailsInput("");
+		setAddedFeedback(
+			matchedIds.length > 0
+				? `Dopasowano użytkowników: ${matchedIds.length}.`
+				: "",
+		);
+		setErrors((prev) => ({ ...prev, recipients: undefined }));
+	};
+
+	const handleRemoveMember = (memberId) => {
+		setFormData((prev) => ({
+			...prev,
+			selectedMembers: prev.selectedMembers.filter((id) => id !== memberId),
+		}));
+	};
+
+	const getUserLabel = (userId) => {
+		const u = users.find((item) => item.id === userId);
+		if (u) {
+			return u.email
+				? `${u.name || u.username} (${u.email})`
+				: u.name || u.username;
+		}
+		const cand = presentCandidates.find((item) => item.id === userId);
+		if (cand) return cand.name;
+		return `Użytkownik #${userId}`;
 	};
 
 	const handleLinkedItemTypeChange = (type) => {
@@ -151,349 +923,39 @@ export default function CreateVoting() {
 		}));
 		setSelectedResolution("");
 		setSelectedAmendment("");
+		setErrors((prev) => ({ ...prev, linkedItem: undefined }));
 	};
 
-	const handleResolutionSelect = (resolutionId) => {
-		setSelectedResolution(String(resolutionId));
+	const handleSingleResolutionPick = (resolutionId) => {
+		const idStr = String(resolutionId);
+		setSelectedResolution(idStr);
 		setSelectedAmendment("");
+		setErrors((prev) => ({ ...prev, linkedItem: undefined }));
 
-		if (formData.linkedItemType === "amendment") {
-			setSelectedResolution(String(resolutionId));
-		} else {
+		if (formData.linkedItemType === "resolution") {
 			setFormData((prev) => ({
 				...prev,
 				linkedItemType: "resolution",
-				linkedItemId: String(resolutionId),
+				linkedItemId: idStr,
+			}));
+		} else {
+			setFormData((prev) => ({
+				...prev,
+				linkedItemId: "",
 			}));
 		}
 	};
 
-	const handleAmendmentSelect = (amendmentId) => {
-		setSelectedAmendment(String(amendmentId));
+	const handleSingleAmendmentPick = (amendmentId) => {
+		const idStr = String(amendmentId);
+		setSelectedAmendment(idStr);
 		setFormData((prev) => ({
 			...prev,
 			linkedItemType: "amendment",
-			linkedItemId: String(amendmentId),
+			linkedItemId: idStr,
 		}));
+		setErrors((prev) => ({ ...prev, linkedItem: undefined }));
 	};
-
-	useEffect(() => {
-		async function fetchData() {
-			try {
-				setLoading(true);
-
-				const groupsRes = await fetch("/api/groups", {
-					headers: { Authorization: `Bearer ${token}` },
-				});
-				if (!groupsRes.ok) throw new Error("Nie udało się pobrać grup");
-				const groupsData = await groupsRes.json();
-				setGroups(groupsData.data || groupsData || []);
-
-				const membersRes = await fetch("/api/members", {
-					headers: { Authorization: `Bearer ${token}` },
-				});
-				if (!membersRes.ok) throw new Error("Nie udało się pobrać członków");
-				const membersData = await membersRes.json();
-				setMembers(membersData.data || membersData || []);
-
-				const usersRes = await fetch("/api/users", {
-					headers: { Authorization: `Bearer ${token}` },
-				});
-				if (usersRes.ok) {
-					const usersData = await usersRes.json();
-					setUsers(usersData.data || usersData || []);
-				}
-
-				const resolutionsRes = await fetch("/api/resolutions", {
-					headers: { Authorization: `Bearer ${token}` },
-				});
-				if (resolutionsRes.ok) {
-					const resolutionsData = await resolutionsRes.json();
-					let resolutionsArray = resolutionsData;
-					if (resolutionsData && typeof resolutionsData === "object") {
-						if (Array.isArray(resolutionsData)) {
-							resolutionsArray = resolutionsData;
-						} else if (
-							resolutionsData.data &&
-							Array.isArray(resolutionsData.data)
-						) {
-							resolutionsArray = resolutionsData.data;
-						} else if (
-							resolutionsData.items &&
-							Array.isArray(resolutionsData.items)
-						) {
-							resolutionsArray = resolutionsData.items;
-						} else if (
-							resolutionsData.resolutions &&
-							Array.isArray(resolutionsData.resolutions)
-						) {
-							resolutionsArray = resolutionsData.resolutions;
-						} else {
-							const values = Object.values(resolutionsData);
-							if (values.some((v) => Array.isArray(v))) {
-								const arrayKey = Object.keys(resolutionsData).find((key) =>
-									Array.isArray(resolutionsData[key]),
-								);
-								resolutionsArray = resolutionsData[arrayKey] || [];
-							} else {
-								resolutionsArray = [];
-							}
-						}
-					} else {
-						resolutionsArray = [];
-					}
-					setResolutions(
-						Array.isArray(resolutionsArray) ? resolutionsArray : [],
-					);
-				} else {
-					setResolutions([]);
-				}
-
-				const amendmentsRes = await fetch("/api/amendments", {
-					headers: { Authorization: `Bearer ${token}` },
-				});
-				if (amendmentsRes.ok) {
-					const amendmentsData = await amendmentsRes.json();
-					let amendmentsArray = amendmentsData;
-					if (amendmentsData && typeof amendmentsData === "object") {
-						if (Array.isArray(amendmentsData)) {
-							amendmentsArray = amendmentsData;
-						} else if (
-							amendmentsData.data &&
-							Array.isArray(amendmentsData.data)
-						) {
-							amendmentsArray = amendmentsData.data;
-						} else if (
-							amendmentsData.items &&
-							Array.isArray(amendmentsData.items)
-						) {
-							amendmentsArray = amendmentsData.items;
-						} else if (
-							amendmentsData.amendments &&
-							Array.isArray(amendmentsData.amendments)
-						) {
-							amendmentsArray = amendmentsData.amendments;
-						} else {
-							const values = Object.values(amendmentsData);
-							if (values.some((v) => Array.isArray(v))) {
-								const arrayKey = Object.keys(amendmentsData).find((key) =>
-									Array.isArray(amendmentsData[key]),
-								);
-								amendmentsArray = amendmentsData[arrayKey] || [];
-							} else {
-								amendmentsArray = [];
-							}
-						}
-					} else {
-						amendmentsArray = [];
-					}
-					setAmendments(Array.isArray(amendmentsArray) ? amendmentsArray : []);
-				} else {
-					setAmendments([]);
-				}
-			} catch (err) {
-				setError(err.message);
-			} finally {
-				setLoading(false);
-			}
-		}
-
-		fetchData();
-	}, [token]);
-
-	const validateStep = (step) => {
-		const newErrors = {};
-
-		if (step === 1) {
-			if (!formData.title.trim()) newErrors.title = "Tytuł jest wymagany";
-			if (!formData.category) newErrors.category = "Wybierz kategorię";
-			if (!formData.votingMode)
-				newErrors.votingMode = "Wybierz tryb głosowania";
-		}
-
-		if (step === 2) {
-			if (
-				formData.recipientsType === "groups" &&
-				formData.selectedGroups.length === 0
-			) {
-				newErrors.recipients = "Wybierz co najmniej jedną grupę";
-			}
-			if (
-				formData.recipientsType === "individual" &&
-				formData.selectedMembers.length === 0
-			) {
-				newErrors.recipients = "Dodaj co najmniej jednego użytkownika (e-mail)";
-			}
-		}
-
-		if (step === 3) {
-			if (!formData.startDateTime)
-				newErrors.startDateTime = "Data rozpoczęcia jest wymagana";
-			if (formData.durationType === "datetime" && !formData.endDateTime) {
-				newErrors.endDateTime = "Data zakończenia jest wymagana";
-			}
-			if (
-				formData.durationType === "duration" &&
-				formData.durationDays === 0 &&
-				formData.durationHours === 0 &&
-				formData.durationMinutes === 0
-			) {
-				newErrors.duration = "Określ czas trwania głosowania";
-			}
-		}
-
-		if (step === 4) {
-			if (formData.votingMode === "single") {
-				if (
-					formData.linkedItemType === "resolution" &&
-					!formData.linkedItemId
-				) {
-					newErrors.linkedItem = "Wybierz uchwałę";
-				}
-				if (formData.linkedItemType === "amendment" && !formData.linkedItemId) {
-					newErrors.linkedItem = "Wybierz poprawkę";
-				}
-				if (formData.linkedItemType === "amendment" && !selectedResolution) {
-					newErrors.linkedItem =
-						"Najpierw wybierz uchwałę, a następnie poprawkę";
-				}
-			} else {
-				if (!formData.questions || formData.questions.length === 0) {
-					newErrors.questions = "Dodaj co najmniej jedno pytanie";
-				} else if (formData.questions.some((q) => !q.text.trim())) {
-					newErrors.questions = "Każde pytanie musi mieć treść";
-				}
-			}
-
-			if (formData.isAnonymous === undefined || formData.isAnonymous === null) {
-				newErrors.isAnonymous = "Wybierz typ głosowania";
-			}
-		}
-
-		setErrors(newErrors);
-		return Object.keys(newErrors).length === 0;
-	};
-
-	const handleNextStep = () => {
-		if (validateStep(currentStep)) {
-			setCurrentStep((prev) => Math.min(prev + 1, 5));
-		}
-	};
-
-	const handlePrevStep = () => {
-		setCurrentStep((prev) => Math.max(prev - 1, 1));
-	};
-
-	const handleRecipientsChange = (type) => {
-		setFormData((prev) => ({
-			...prev,
-			recipientsType: type,
-			selectedGroups: [],
-			selectedMembers: [],
-		}));
-		setMemberEmailsInput("");
-		setUnmatchedEmails([]);
-		setErrors({});
-	};
-
-	const getFilteredGroups = () => {
-		if (!searchQuery.trim()) return groups;
-		return groups.filter((group) =>
-			group.name.toLowerCase().includes(searchQuery.toLowerCase()),
-		);
-	};
-
-	const handleGroupToggle = (groupId) => {
-		setFormData((prev) => {
-			if (groupId === "all") {
-				return {
-					...prev,
-					selectedGroups: prev.selectedGroups.includes("all") ? [] : ["all"],
-				};
-			}
-			const newGroups = prev.selectedGroups.includes(groupId)
-				? prev.selectedGroups.filter((id) => id !== groupId && id !== "all")
-				: [...prev.selectedGroups.filter((id) => id !== "all"), groupId];
-			return { ...prev, selectedGroups: newGroups };
-		});
-		setErrors({});
-	};
-
-	// ============================================================
-	// NOWE: dodawanie użytkowników po mailach
-	// ============================================================
-
-	/** Normalizuj email (trim + lower). */
-	const normalizeEmail = (s) => String(s || "").trim().toLowerCase();
-
-	/** Wyciągnij emaile z tekstu — separatory: spacja, przecinek, średnik, nowa linia. */
-	const parseEmails = (raw) =>
-		String(raw || "")
-			.split(/[\s,;]+/)
-			.map((s) => s.trim())
-			.filter((s) => s.length > 0);
-
-	/** Znajdź ID użytkownika po mailu. */
-	const findUserByEmail = (email) => {
-		const norm = normalizeEmail(email);
-		return users.find((u) => {
-			const candidates = [
-				u.email,
-				u.username,
-				u.username?.toLowerCase?.(),
-				u.mail,
-			]
-				.filter(Boolean)
-				.map((v) => normalizeEmail(v));
-			return candidates.includes(norm);
-		});
-	};
-
-	/** Dodaj wszystkich pasujących userów z pola tekstowego. */
-	const handleAddMembersFromEmails = () => {
-		const emails = parseEmails(memberEmailsInput);
-		if (emails.length === 0) return;
-
-		const foundIds = [];
-		const notFound = [];
-
-		for (const email of emails) {
-			const user = findUserByEmail(email);
-			if (user) {
-				foundIds.push(user.id);
-			} else {
-				notFound.push(email);
-			}
-		}
-
-		setFormData((prev) => {
-			const merged = [...new Set([...prev.selectedMembers, ...foundIds])];
-			return { ...prev, selectedMembers: merged };
-		});
-
-		setUnmatchedEmails(notFound);
-		setMemberEmailsInput("");
-		setErrors({});
-	};
-
-	/** Usuń usera z listy. */
-	const handleRemoveMember = (memberId) => {
-		setFormData((prev) => ({
-			...prev,
-			selectedMembers: prev.selectedMembers.filter((id) => id !== memberId),
-		}));
-	};
-
-	/** Nazwa usera do wyświetlenia. */
-	const getUserDisplay = (id) => {
-		const u = users.find((x) => x.id === id);
-		if (!u) return `#${id}`;
-		return u.name || u.username || u.email || `#${id}`;
-	};
-
-	// ============================================================
-	// TRYB ZBIORCZY – operacje na pytaniach
-	// ============================================================
 
 	const resetQuestionDraft = () => {
 		setEditingQuestionId(null);
@@ -507,38 +969,41 @@ export default function CreateVoting() {
 	};
 
 	const validateQuestionDraft = () => {
-		const errs = {};
+		const qErr = {};
 		if (!questionDraft.text.trim()) {
-			errs.text = "Treść pytania jest wymagana";
+			qErr.text = "Wpisz treść pytania.";
 		}
 		if (
 			questionDraft.linkedItemType === "resolution" &&
 			!questionDraft.linkedItemId
 		) {
-			errs.linkedItem = "Wybierz uchwałę";
+			qErr.linkedItem = "Wybierz uchwałę dla tego pytania.";
 		}
 		if (questionDraft.linkedItemType === "amendment") {
 			if (!questionDraft.resolutionId) {
-				errs.linkedItem = "Najpierw wybierz uchwałę";
+				qErr.linkedItem = "Najpierw wybierz uchwałę.";
 			} else if (!questionDraft.linkedItemId) {
-				errs.linkedItem = "Wybierz poprawkę";
+				qErr.linkedItem = "Wybierz poprawkę dla tego pytania.";
 			}
 		}
-		setQuestionErrors(errs);
-		return Object.keys(errs).length === 0;
+		setQuestionErrors(qErr);
+		return Object.keys(qErr).length === 0;
 	};
 
 	const handleSaveQuestion = () => {
 		if (!validateQuestionDraft()) return;
 
-		const q = {
+		const entry = {
 			id: editingQuestionId || newQuestionId(),
 			text: questionDraft.text.trim(),
 			linkedItemType: questionDraft.linkedItemType,
-			linkedItemId: questionDraft.linkedItemId || "",
+			linkedItemId:
+				questionDraft.linkedItemType === "none"
+					? ""
+					: String(questionDraft.linkedItemId),
 			resolutionId:
 				questionDraft.linkedItemType === "amendment"
-					? questionDraft.resolutionId
+					? String(questionDraft.resolutionId)
 					: "",
 		};
 
@@ -546,2053 +1011,1402 @@ export default function CreateVoting() {
 			if (editingQuestionId) {
 				return {
 					...prev,
-					questions: prev.questions.map((item) =>
-						item.id === editingQuestionId ? q : item,
+					questions: prev.questions.map((q) =>
+						q.id === editingQuestionId ? entry : q,
 					),
 				};
 			}
-			return { ...prev, questions: [...prev.questions, q] };
+			return {
+				...prev,
+				questions: [...prev.questions, entry],
+			};
 		});
 
 		resetQuestionDraft();
 		setErrors((prev) => ({ ...prev, questions: undefined }));
 	};
 
-	const handleEditQuestion = (question) => {
-		setEditingQuestionId(question.id);
+	const handleStartEditQuestion = (q) => {
+		setEditingQuestionId(q.id);
 		setQuestionDraft({
-			text: question.text,
-			linkedItemType: question.linkedItemType,
-			linkedItemId: question.linkedItemId,
-			resolutionId: question.resolutionId || "",
+			text: q.text,
+			linkedItemType: q.linkedItemType || "none",
+			linkedItemId: q.linkedItemId || "",
+			resolutionId: q.resolutionId || "",
 		});
 		setQuestionErrors({});
 	};
 
-	const handleDeleteQuestion = (questionId) => {
+	const handleDeleteQuestion = (qId) => {
 		setFormData((prev) => ({
 			...prev,
-			questions: prev.questions.filter((q) => q.id !== questionId),
+			questions: prev.questions.filter((q) => q.id !== qId),
 		}));
-		if (editingQuestionId === questionId) {
+		if (editingQuestionId === qId) {
 			resetQuestionDraft();
 		}
 	};
 
-	const handleMoveQuestion = (questionId, direction) => {
+	const handleMoveQuestion = (qId, dir) => {
 		setFormData((prev) => {
-			const idx = prev.questions.findIndex((q) => q.id === questionId);
+			const idx = prev.questions.findIndex((q) => q.id === qId);
 			if (idx === -1) return prev;
-			const newIdx = direction === "up" ? idx - 1 : idx + 1;
-			if (newIdx < 0 || newIdx >= prev.questions.length) return prev;
-			const arr = [...prev.questions];
-			[arr[idx], arr[newIdx]] = [arr[newIdx], arr[idx]];
-			return { ...prev, questions: arr };
+			const nextIdx = dir === "up" ? idx - 1 : idx + 1;
+			if (nextIdx < 0 || nextIdx >= prev.questions.length) return prev;
+			const copy = [...prev.questions];
+			[copy[idx], copy[nextIdx]] = [copy[nextIdx], copy[idx]];
+			return { ...prev, questions: copy };
 		});
 	};
 
-	// ============================================================
-	// KROK 1
-	// ============================================================
-
-	const renderStep1 = () => (
-		<div className="step-content">
-			<h2>Podstawowe informacje</h2>
-
-			<div className="form-group">
-				<label>Tryb głosowania *</label>
-				<div className="voting-mode-options">
-					<button
-						type="button"
-						className={`voting-mode-option ${formData.votingMode === "single" ? "active" : ""}`}
-						onClick={() =>
-							setFormData((prev) => ({
-								...prev,
-								votingMode: "single",
-								questions: [],
-							}))
-						}
-					>
-						<strong>Pojedyncze</strong>
-						<small>Jedno pytanie / uchwała / poprawka</small>
-					</button>
-					<button
-						type="button"
-						className={`voting-mode-option ${formData.votingMode === "batch" ? "active" : ""}`}
-						onClick={() =>
-							setFormData((prev) => ({
-								...prev,
-								votingMode: "batch",
-							}))
-						}
-					>
-						<strong>Zbiorcze</strong>
-						<small>Kilka pytań głosowanych razem</small>
-					</button>
-				</div>
-				{errors.votingMode && (
-					<span className="error-text">{errors.votingMode}</span>
-				)}
-			</div>
-
-			<div className="form-group">
-				<label>Tytuł głosowania *</label>
-				<input
-					type="text"
-					value={formData.title}
-					onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-					placeholder="Wprowadź tytuł głosowania"
-					className={errors.title ? "error" : ""}
-				/>
-				{errors.title && <span className="error-text">{errors.title}</span>}
-			</div>
-
-			<div className="form-group">
-				<label>Opis głosowania</label>
-				<textarea
-					value={formData.description}
-					onChange={(e) =>
-						setFormData({ ...formData, description: e.target.value })
-					}
-					placeholder="Wprowadź opis głosowania"
-					rows={4}
-				/>
-			</div>
-
-			<div className="form-group">
-				<label>Kategoria *</label>
-				<select
-					value={formData.category}
-					onChange={(e) =>
-						setFormData({ ...formData, category: e.target.value })
-					}
-					className={errors.category ? "error" : ""}
-				>
-					<option value="">Wybierz kategorię</option>
-					<option value="resolution">Uchwała</option>
-					<option value="amendment">Poprawka</option>
-					<option value="law">Ustawa</option>
-					<option value="budget">Budżet</option>
-					<option value="committee">Komisja</option>
-					<option value="other">Inne</option>
-				</select>
-				{errors.category && (
-					<span className="error-text">{errors.category}</span>
-				)}
-			</div>
-		</div>
-	);
-
-	// ============================================================
-	// KROK 2
-	// ============================================================
-
-	const renderStep2 = () => (
-		<div className="step-content">
-			<h2>Odbiorcy głosowania</h2>
-
-			<div className="form-group">
-				<label>Kto może głosować? *</label>
-				<div className="recipients-options">
-					<button
-						type="button"
-						className={`recipient-option ${formData.recipientsType === "all" ? "active" : ""}`}
-						onClick={() => handleRecipientsChange("all")}
-					>
-						Wszyscy parlamentarzyści
-					</button>
-					<button
-						type="button"
-						className={`recipient-option ${formData.recipientsType === "groups" ? "active" : ""}`}
-						onClick={() => handleRecipientsChange("groups")}
-					>
-						Wybrane grupy/komisje
-					</button>
-					<button
-						type="button"
-						className={`recipient-option ${formData.recipientsType === "individual" ? "active" : ""}`}
-						onClick={() => handleRecipientsChange("individual")}
-					>
-						Wybrane osoby (e-mail)
-					</button>
-				</div>
-				{errors.recipients && (
-					<span className="error-text">{errors.recipients}</span>
-				)}
-			</div>
-
-			{formData.recipientsType === "groups" && (
-				<div className="form-group">
-					<label>Wybierz grupy/komisje</label>
-					<input
-						type="text"
-						placeholder="Szukaj grupy..."
-						value={searchQuery}
-						onChange={(e) => setSearchQuery(e.target.value)}
-						className="search-input"
-					/>
-					<div className="groups-list">
-						{getFilteredGroups().map((group) => {
-							const isSelected = formData.selectedGroups.includes(group.id);
-							const groupMembers = members.filter(
-								(m) => m.group === group.name,
-							);
-							return (
-								<div
-									key={group.id}
-									className={`group-item ${isSelected ? "selected" : ""}`}
-									onClick={() => handleGroupToggle(group.id)}
-								>
-									<div
-										style={{
-											display: "flex",
-											alignItems: "center",
-											gap: "8px",
-										}}
-									>
-										<input
-											type="checkbox"
-											checked={isSelected}
-											onChange={() => { }}
-										/>
-										<span>{group.name}</span>
-										<span className="member-count">
-											({group.memberCount || groupMembers.length || 0} członków)
-										</span>
-									</div>
-									{isSelected && groupMembers.length > 0 && (
-										<div
-											style={{
-												marginLeft: "28px",
-												marginTop: "6px",
-												fontSize: "12px",
-												color: "#6c757d",
-												lineHeight: "1.5",
-											}}
-										>
-											{groupMembers.map((m) => m.name).join(", ")}
-										</div>
-									)}
-								</div>
-							);
-						})}
-					</div>
-				</div>
-			)}
-
-			{/* NOWE: wybrane osoby przez pole tekstowe z mailami */}
-			{formData.recipientsType === "individual" && (
-				<div className="form-group">
-					<label>Dodaj uprawnionych przez e-mail</label>
-					<p
-						className="field-hint"
-						style={{
-							fontSize: "13px",
-							color: "#6c757d",
-							marginBottom: "8px",
-						}}
-					>
-						Wpisz adresy e-mail (możesz oddzielić spacją, przecinkiem lub
-						nową linią). Zostaną dopasowane do istniejących użytkowników.
-					</p>
-
-					<div style={{ display: "flex", gap: "8px", marginBottom: "8px" }}>
-						<textarea
-							rows={3}
-							placeholder="np. jan.kowalski@parlamentmlodych.eu anna.nowak@parlamentmlodych.eu"
-							value={memberEmailsInput}
-							onChange={(e) => setMemberEmailsInput(e.target.value)}
-							onKeyDown={(e) => {
-								if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-									e.preventDefault();
-									handleAddMembersFromEmails();
-								}
-							}}
-							style={{
-								flex: 1,
-								padding: "8px 12px",
-								border: "1px solid #ddd",
-								borderRadius: "6px",
-								fontFamily: "inherit",
-								fontSize: "13px",
-								resize: "vertical",
-							}}
-						/>
-						<button
-							type="button"
-							className="btn-primary"
-							onClick={handleAddMembersFromEmails}
-							disabled={!memberEmailsInput.trim()}
-							style={{
-								padding: "8px 16px",
-								alignSelf: "flex-start",
-								whiteSpace: "nowrap",
-							}}
-						>
-							<Plus size={16} /> Dodaj
-						</button>
-					</div>
-
-					{unmatchedEmails.length > 0 && (
-						<div
-							className="error-text"
-							style={{
-								marginBottom: "8px",
-								fontSize: "12px",
-								lineHeight: 1.5,
-							}}
-						>
-							<strong>Nie znaleziono użytkownika dla:</strong>{" "}
-							{unmatchedEmails.join(", ")}
-						</div>
-					)}
-
-					{formData.selectedMembers.length > 0 ? (
-						<div
-							style={{
-								display: "flex",
-								flexWrap: "wrap",
-								gap: "6px",
-								padding: "8px",
-								border: "1px solid #e9ecef",
-								borderRadius: "6px",
-								background: "#f8f9fa",
-							}}
-						>
-							{formData.selectedMembers.map((id) => (
-								<span
-									key={id}
-									style={{
-										display: "inline-flex",
-										alignItems: "center",
-										gap: "6px",
-										padding: "4px 10px",
-										background: "#e7f0ff",
-										borderRadius: "20px",
-										fontSize: "12px",
-										color: "#004085",
-									}}
-								>
-									{getUserDisplay(id)}
-									<button
-										type="button"
-										onClick={() => handleRemoveMember(id)}
-										style={{
-											background: "none",
-											border: "none",
-											color: "#dc3545",
-											cursor: "pointer",
-											fontSize: "14px",
-											padding: "0 2px",
-										}}
-									>
-										×
-									</button>
-								</span>
-							))}
-						</div>
-					) : (
-						<p
-							style={{
-								fontSize: "13px",
-								color: "#6c757d",
-								fontStyle: "italic",
-							}}
-						>
-							Nie dodano jeszcze żadnych osób.
-						</p>
-					)}
-				</div>
-			)}
-		</div>
-	);
-
-	// ============================================================
-	// KROK 3
-	// ============================================================
-
-	const renderStep3 = () => (
-		<div className="step-content">
-			<h2>Czas i data głosowania</h2>
-
-			<div className="form-group">
-				<label>Data rozpoczęcia *</label>
-				<input
-					type="datetime-local"
-					value={formData.startDateTime}
-					onChange={(e) =>
-						setFormData({ ...formData, startDateTime: e.target.value })
-					}
-					className={errors.startDateTime ? "error" : ""}
-				/>
-				{errors.startDateTime && (
-					<span className="error-text">{errors.startDateTime}</span>
-				)}
-			</div>
-
-			<div className="form-group">
-				<label>Sposób określenia czasu trwania</label>
-				<div className="duration-type-options">
-					<button
-						type="button"
-						className={`duration-type ${formData.durationType === "datetime" ? "active" : ""}`}
-						onClick={() =>
-							setFormData({ ...formData, durationType: "datetime" })
-						}
-					>
-						Konkretna data
-					</button>
-					<button
-						type="button"
-						className={`duration-type ${formData.durationType === "duration" ? "active" : ""}`}
-						onClick={() =>
-							setFormData({ ...formData, durationType: "duration" })
-						}
-					>
-						Czas trwania
-					</button>
-				</div>
-			</div>
-
-			{formData.durationType === "datetime" && (
-				<div className="form-group">
-					<label>Data zakończenia *</label>
-					<input
-						type="datetime-local"
-						value={formData.endDateTime}
-						onChange={(e) =>
-							setFormData({ ...formData, endDateTime: e.target.value })
-						}
-						className={errors.endDateTime ? "error" : ""}
-					/>
-					{errors.endDateTime && (
-						<span className="error-text">{errors.endDateTime}</span>
-					)}
-				</div>
-			)}
-
-			{formData.durationType === "duration" && (
-				<div className="form-group">
-					<label>Czas trwania</label>
-					<div className="duration-inputs">
-						<div className="duration-input">
-							<label>Dni</label>
-							<input
-								type="number"
-								min="0"
-								value={formData.durationDays}
-								onChange={(e) =>
-									setFormData({
-										...formData,
-										durationDays: parseInt(e.target.value) || 0,
-									})
-								}
-							/>
-						</div>
-						<div className="duration-input">
-							<label>Godziny</label>
-							<input
-								type="number"
-								min="0"
-								max="23"
-								value={formData.durationHours}
-								onChange={(e) =>
-									setFormData({
-										...formData,
-										durationHours: parseInt(e.target.value) || 0,
-									})
-								}
-							/>
-						</div>
-						<div className="duration-input">
-							<label>Minuty</label>
-							<input
-								type="number"
-								min="0"
-								max="59"
-								value={formData.durationMinutes}
-								onChange={(e) =>
-									setFormData({
-										...formData,
-										durationMinutes: parseInt(e.target.value) || 0,
-									})
-								}
-							/>
-						</div>
-					</div>
-					{errors.duration && (
-						<span className="error-text">{errors.duration}</span>
-					)}
-
-					{formData.startDateTime && formData.durationType === "duration" && (
-						<div className="end-date-preview">
-							Data zakończenia:{" "}
-							<strong>{getEndDate()?.toLocaleString()}</strong>
-						</div>
-					)}
-				</div>
-			)}
-		</div>
-	);
-
-	// ============================================================
-	// KROK 4 – SINGLE
-	// ============================================================
-
-	const renderSingleLinkSection = () => {
-		const resolutionsArray = Array.isArray(resolutions) ? resolutions : [];
-		const amendmentsArray = Array.isArray(amendments) ? amendments : [];
-
-		const amendmentsForResolution =
-			getAmendmentsForResolution(selectedResolution);
-		const selectedResolutionObj = resolutionsArray.find(
-			(r) => String(r.id) === String(selectedResolution),
-		);
-
-		return (
-			<div className="form-section">
-				<h3>Powiązanie z uchwałą/poprawką</h3>
-				<p className="form-hint">
-					Wybierz uchwałę, poprawkę lub utwórz niezależne głosowanie
-				</p>
-
-				<div className="linked-item-selector">
-					<button
-						type="button"
-						className={`link-option ${formData.linkedItemType === "none" ? "active" : ""}`}
-						onClick={() => handleLinkedItemTypeChange("none")}
-					>
-						<div>
-							<strong>Brak powiązania</strong>
-							<small>Samodzielne głosowanie</small>
-						</div>
-					</button>
-
-					<button
-						type="button"
-						className={`link-option ${formData.linkedItemType === "resolution" ? "active" : ""}`}
-						onClick={() => handleLinkedItemTypeChange("resolution")}
-					>
-						<div>
-							<strong>Uchwała</strong>
-							<small>Głosowanie nad uchwałą</small>
-						</div>
-					</button>
-
-					<button
-						type="button"
-						className={`link-option ${formData.linkedItemType === "amendment" ? "active" : ""}`}
-						onClick={() => handleLinkedItemTypeChange("amendment")}
-					>
-						<div>
-							<strong>Poprawka</strong>
-							<small>Głosowanie nad poprawką</small>
-						</div>
-					</button>
-				</div>
-
-				{(formData.linkedItemType === "resolution" ||
-					formData.linkedItemType === "amendment") && (
-						<div className="linked-selection">
-							<div className="form-group">
-								<label>
-									{formData.linkedItemType === "amendment"
-										? "Wybierz uchwałę, do której chcesz dodać poprawkę *"
-										: "Wybierz uchwałę *"}
-								</label>
-								<div className="items-list">
-									{resolutionsArray.length === 0 ? (
-										<p className="no-items">Brak dostępnych uchwał</p>
-									) : (
-										resolutionsArray.map((res) => {
-											const statusColors = getStatusColor(res.status);
-											const isSelected =
-												String(selectedResolution) === String(res.id);
-											return (
-												<div
-													key={res.id}
-													className={`item-card ${isSelected ? "selected" : ""}`}
-													onClick={() => {
-														setSelectedResolution(String(res.id));
-														setSelectedAmendment("");
-
-														if (formData.linkedItemType !== "amendment") {
-															setFormData((prev) => ({
-																...prev,
-																linkedItemType: "resolution",
-																linkedItemId: String(res.id),
-															}));
-														}
-													}}
-												>
-													<div className="item-header">
-														<span
-															className="item-status"
-															style={{
-																background: statusColors.bg,
-																color: statusColors.color,
-																padding: "2px 10px",
-																borderRadius: "12px",
-																fontSize: "11px",
-																fontWeight: "500",
-																display: "inline-block",
-															}}
-														>
-															{getStatusLabel(res.status)}
-														</span>
-														<span className="item-date">
-															{res.createdAt || "Brak daty"}
-														</span>
-													</div>
-													<div className="item-title">
-														{res.title || "Brak tytułu"}
-													</div>
-													<div className="item-meta">
-														<span>Autor: {res.author || "Nieznany"}</span>
-														<span className="amendments-count">
-															Poprawek:{" "}
-															{getAmendmentsForResolution(res.id).length}
-														</span>
-													</div>
-
-													{formData.linkedItemType === "amendment" &&
-														isSelected && (
-															<div
-																style={{
-																	marginTop: "6px",
-																	fontSize: "12px",
-																	color: "#007bff",
-																	fontWeight: "500",
-																}}
-															>
-																✓ Wybrano uchwałę dla poprawki
-															</div>
-														)}
-												</div>
-											);
-										})
-									)}
-								</div>
-							</div>
-						</div>
-					)}
-
-				{formData.linkedItemType === "amendment" && selectedResolution && (
-					<div className="linked-selection amendment-selection">
-						<div className="form-group">
-							<label>
-								Wybierz poprawkę do "
-								{selectedResolutionObj?.title || "wybranej uchwały"}"
-							</label>
-
-							{amendmentsForResolution.length === 0 ? (
-								<div className="no-amendments">
-									<p>Brak poprawek do tej uchwały</p>
-									<button
-										type="button"
-										className="btn-secondary"
-										onClick={() => {
-											navigate(
-												`/resolutions/${selectedResolution}/amendments/create`,
-											);
-										}}
-									>
-										Utwórz poprawkę
-									</button>
-								</div>
-							) : (
-								<div className="amendments-list">
-									<p className="amendments-count-info">
-										Znaleziono {amendmentsForResolution.length} poprawek
-									</p>
-									{amendmentsForResolution.map((am) => {
-										const statusColors = getStatusColor(am.status);
-										const isSelected =
-											String(selectedAmendment) === String(am.id);
-										return (
-											<div
-												key={am.id}
-												className={`amendment-card ${isSelected ? "selected" : ""}`}
-												onClick={() => {
-													setSelectedAmendment(String(am.id));
-													setFormData((prev) => ({
-														...prev,
-														linkedItemType: "amendment",
-														linkedItemId: String(am.id),
-													}));
-												}}
-											>
-												<div className="amendment-header">
-													<span
-														className="amendment-status"
-														style={{
-															background: statusColors.bg,
-															color: statusColors.color,
-															padding: "2px 10px",
-															borderRadius: "12px",
-															fontSize: "11px",
-															fontWeight: "500",
-															display: "inline-block",
-														}}
-													>
-														{getStatusLabel(am.status)}
-													</span>
-													<span className="amendment-date">
-														{am.createdAt || "Brak daty"}
-													</span>
-												</div>
-												<div className="amendment-title">
-													Poprawka #{am.id} - {am.author}
-												</div>
-												<div className="amendment-content">
-													{am.content && am.content.length > 100
-														? am.content.substring(0, 100) + "..."
-														: am.content}
-												</div>
-												{am.changes && am.changes.length > 0 && (
-													<div className="amendment-changes">
-														<small>
-															{am.changes.length} zmian
-															{am.changes.length === 1 ? "" : "y"}
-														</small>
-													</div>
-												)}
-												{am.withdrawnReason && (
-													<div className="amendment-withdrawn">
-														<small>Powód wycofania: {am.withdrawnReason}</small>
-													</div>
-												)}
-												{isSelected && (
-													<div
-														style={{
-															marginTop: "6px",
-															fontSize: "12px",
-															color: "#28a745",
-															fontWeight: "500",
-														}}
-													>
-														✓ Wybrano tę poprawkę
-													</div>
-												)}
-											</div>
-										);
-									})}
-								</div>
-							)}
-						</div>
-					</div>
-				)}
-
-				{formData.linkedItemId && (
-					<div className="linked-preview">
-						<h4>Wybrano:</h4>
-						{formData.linkedItemType === "resolution" &&
-							selectedResolutionObj && (
-								<div className="preview-card resolution-preview">
-									<div
-										className="preview-badge"
-										style={{
-											background: "#d4edda",
-											color: "#155724",
-											padding: "2px 12px",
-											borderRadius: "12px",
-											fontSize: "11px",
-											fontWeight: "bold",
-											display: "inline-block",
-											marginBottom: "8px",
-										}}
-									>
-										UCHWAŁA
-									</div>
-									<h3>{selectedResolutionObj.title}</h3>
-									<p>
-										{selectedResolutionObj.preamble ||
-											selectedResolutionObj.description ||
-											""}
-									</p>
-									<div className="preview-details">
-										<span>
-											Status: {getStatusLabel(selectedResolutionObj.status)}
-										</span>
-										<span>Data: {selectedResolutionObj.createdAt}</span>
-										<span>Autor: {selectedResolutionObj.author}</span>
-									</div>
-								</div>
-							)}
-
-						{formData.linkedItemType === "amendment" && (
-							<div className="preview-card amendment-preview">
-								<div
-									className="preview-badge"
-									style={{
-										background: "#fff3cd",
-										color: "#856404",
-										padding: "2px 12px",
-										borderRadius: "12px",
-										fontSize: "11px",
-										fontWeight: "bold",
-										display: "inline-block",
-										marginBottom: "8px",
-									}}
-								>
-									POPRAWKA
-								</div>
-								{(() => {
-									const selectedAm = amendmentsArray.find(
-										(a) => String(a.id) === String(formData.linkedItemId),
-									);
-									if (!selectedAm) return <p>Nie znaleziono poprawki</p>;
-
-									return (
-										<>
-											<h3>Poprawka #{selectedAm.id}</h3>
-											<p>
-												<strong>Autor:</strong> {selectedAm.author}
-											</p>
-											<p>
-												<strong>Status:</strong>{" "}
-												{getStatusLabel(selectedAm.status)}
-											</p>
-											<p>
-												<strong>Treść:</strong> {selectedAm.content}
-											</p>
-											{selectedAm.changes && selectedAm.changes.length > 0 && (
-												<div className="preview-changes">
-													<h4>Zmiany:</h4>
-													{selectedAm.changes.map((change, idx) => (
-														<div key={idx} className="change-item">
-															<p>
-																<strong>Przed:</strong>{" "}
-																{change.before || "Brak"}
-															</p>
-															<p>
-																<strong>Po:</strong> {change.after || "Brak"}
-															</p>
-														</div>
-													))}
-												</div>
-											)}
-											{selectedAm.withdrawnReason && (
-												<p>
-													<strong>Powód wycofania:</strong>{" "}
-													{selectedAm.withdrawnReason}
-												</p>
-											)}
-											<div className="preview-details">
-												<span>Data: {selectedAm.createdAt}</span>
-												<span>
-													Do uchwały:{" "}
-													{selectedResolutionObj?.title || "Nieznana"}
-												</span>
-											</div>
-										</>
-									);
-								})()}
-							</div>
-						)}
-
-						<button
-							type="button"
-							className="btn-clear"
-							onClick={() => {
-								setFormData((prev) => ({
-									...prev,
-									linkedItemType: "none",
-									linkedItemId: "",
-								}));
-								setSelectedResolution("");
-								setSelectedAmendment("");
-							}}
-						>
-							Usuń powiązanie
-						</button>
-					</div>
-				)}
-
-				{errors.linkedItem && (
-					<div className="error-text" style={{ marginTop: "10px" }}>
-						{errors.linkedItem}
-					</div>
-				)}
-			</div>
-		);
+	const handleManagerToggle = (userId) => {
+		setFormData((prev) => {
+			const exists = prev.managers.includes(userId);
+			return {
+				...prev,
+				managers: exists
+					? prev.managers.filter((id) => id !== userId)
+					: [...prev.managers, userId],
+			};
+		});
 	};
 
-	// ============================================================
-	// KROK 4 – BATCH
-	// ============================================================
-
-	const renderBatchQuestions = () => {
-		const resolutionsArray = Array.isArray(resolutions) ? resolutions : [];
-
-		return (
-			<div className="form-section">
-				<h3>Pytania w głosowaniu zbiorczym</h3>
-				<p className="form-hint">
-					Zdefiniuj pytania, które pojawią się na jednej karcie do głosowania.
-					Każde pytanie może być powiązane z uchwałą, poprawką lub pozostać
-					samodzielne.
-				</p>
-
-				{formData.questions.length > 0 && (
-					<div className="batch-questions-list">
-						{formData.questions.map((q, idx) => (
-							<div
-								key={q.id}
-								className={`batch-question-item ${editingQuestionId === q.id ? "editing" : ""}`}
-							>
-								<div className="batch-question-order">
-									<GripVertical size={16} color="#adb5bd" />
-									<span className="batch-question-number">{idx + 1}</span>
-								</div>
-								<div className="batch-question-body">
-									<div className="batch-question-text">{q.text}</div>
-									<div className="batch-question-meta">
-										{q.linkedItemType === "none" && (
-											<span className="badge badge-neutral">
-												Brak powiązania
-											</span>
-										)}
-										{q.linkedItemType === "resolution" && (
-											<span className="badge badge-resolution">
-												Uchwała:{" "}
-												{resolutionsArray.find(
-													(r) => String(r.id) === String(q.linkedItemId),
-												)?.title || "Nieznana"}
-											</span>
-										)}
-										{q.linkedItemType === "amendment" && (
-											<span className="badge badge-amendment">
-												Poprawka:{" "}
-												{amendments.find(
-													(a) => String(a.id) === String(q.linkedItemId),
-												)?.author || "?"}{" "}
-												#{q.linkedItemId}
-											</span>
-										)}
-									</div>
-								</div>
-								<div className="batch-question-actions">
-									<button
-										type="button"
-										title="W górę"
-										onClick={() => handleMoveQuestion(q.id, "up")}
-										disabled={idx === 0}
-									>
-										↑
-									</button>
-									<button
-										type="button"
-										title="W dół"
-										onClick={() => handleMoveQuestion(q.id, "down")}
-										disabled={idx === formData.questions.length - 1}
-									>
-										↓
-									</button>
-									<button
-										type="button"
-										title="Edytuj"
-										onClick={() => handleEditQuestion(q)}
-									>
-										✎
-									</button>
-									<button
-										type="button"
-										title="Usuń"
-										onClick={() => handleDeleteQuestion(q.id)}
-										className="danger"
-									>
-										<Trash2 size={14} />
-									</button>
-								</div>
-							</div>
-						))}
-					</div>
-				)}
-
-				<div className="batch-question-editor">
-					<h4>{editingQuestionId ? "Edytuj pytanie" : "Dodaj nowe pytanie"}</h4>
-
-					<div className="form-group">
-						<label>Treść pytania *</label>
-						<input
-							type="text"
-							value={questionDraft.text}
-							onChange={(e) =>
-								setQuestionDraft((prev) => ({
-									...prev,
-									text: e.target.value,
-								}))
-							}
-							placeholder='np. "Czy jesteś za przyjęciem poprawki nr 1?"'
-							className={questionErrors.text ? "error" : ""}
-						/>
-						{questionErrors.text && (
-							<span className="error-text">{questionErrors.text}</span>
-						)}
-					</div>
-
-					<div className="form-group">
-						<label>Powiązanie</label>
-						<div className="linked-item-selector compact">
-							<button
-								type="button"
-								className={`link-option ${questionDraft.linkedItemType === "none" ? "active" : ""}`}
-								onClick={() =>
-									setQuestionDraft((prev) => ({
-										...prev,
-										linkedItemType: "none",
-										linkedItemId: "",
-										resolutionId: "",
-									}))
-								}
-							>
-								<div>
-									<strong>Brak</strong>
-									<small>Samodzielne pytanie</small>
-								</div>
-							</button>
-							<button
-								type="button"
-								className={`link-option ${questionDraft.linkedItemType === "resolution" ? "active" : ""}`}
-								onClick={() =>
-									setQuestionDraft((prev) => ({
-										...prev,
-										linkedItemType: "resolution",
-										linkedItemId: "",
-										resolutionId: "",
-									}))
-								}
-							>
-								<div>
-									<strong>Uchwała</strong>
-									<small>Głosowanie nad uchwałą</small>
-								</div>
-							</button>
-							<button
-								type="button"
-								className={`link-option ${questionDraft.linkedItemType === "amendment" ? "active" : ""}`}
-								onClick={() =>
-									setQuestionDraft((prev) => ({
-										...prev,
-										linkedItemType: "amendment",
-										linkedItemId: "",
-										resolutionId: "",
-									}))
-								}
-							>
-								<div>
-									<strong>Poprawka</strong>
-									<small>Głosowanie nad poprawką</small>
-								</div>
-							</button>
-						</div>
-					</div>
-
-					{(questionDraft.linkedItemType === "resolution" ||
-						questionDraft.linkedItemType === "amendment") && (
-							<div className="form-group">
-								<label>
-									{questionDraft.linkedItemType === "amendment"
-										? "Wybierz uchwałę, do której należy poprawka *"
-										: "Wybierz uchwałę *"}
-								</label>
-								<div className="items-list scrollable">
-									{resolutionsArray.length === 0 ? (
-										<p className="no-items">Brak dostępnych uchwał</p>
-									) : (
-										resolutionsArray.map((res) => {
-											const isSelected =
-												String(questionDraft.resolutionId) === String(res.id) ||
-												(questionDraft.linkedItemType === "resolution" &&
-													String(questionDraft.linkedItemId) === String(res.id));
-											return (
-												<div
-													key={res.id}
-													className={`item-card compact ${isSelected ? "selected" : ""}`}
-													onClick={() => {
-														if (questionDraft.linkedItemType === "resolution") {
-															setQuestionDraft((prev) => ({
-																...prev,
-																linkedItemId: String(res.id),
-																resolutionId: "",
-															}));
-														} else {
-															setQuestionDraft((prev) => ({
-																...prev,
-																resolutionId: String(res.id),
-																linkedItemId: "",
-															}));
-														}
-													}}
-												>
-													<div className="item-title">
-														{res.title || "Brak tytułu"}
-													</div>
-													<div className="item-meta">
-														<span>Autor: {res.author || "Nieznany"}</span>
-													</div>
-												</div>
-											);
-										})
-									)}
-								</div>
-							</div>
-						)}
-
-					{questionDraft.linkedItemType === "amendment" &&
-						questionDraft.resolutionId && (
-							<div className="form-group">
-								<label>Wybierz poprawkę *</label>
-								{getAmendmentsForResolution(questionDraft.resolutionId)
-									.length === 0 ? (
-									<p className="no-items">Brak poprawek do tej uchwały</p>
-								) : (
-									<div className="amendments-list scrollable">
-										{getAmendmentsForResolution(questionDraft.resolutionId).map(
-											(am) => {
-												const isSelected =
-													String(questionDraft.linkedItemId) === String(am.id);
-												return (
-													<div
-														key={am.id}
-														className={`amendment-card compact ${isSelected ? "selected" : ""}`}
-														onClick={() =>
-															setQuestionDraft((prev) => ({
-																...prev,
-																linkedItemId: String(am.id),
-															}))
-														}
-													>
-														<div className="amendment-title">
-															Poprawka #{am.id} - {am.author}
-														</div>
-														<div className="amendment-content">
-															{am.content && am.content.length > 80
-																? am.content.substring(0, 80) + "..."
-																: am.content}
-														</div>
-													</div>
-												);
-											},
-										)}
-									</div>
-								)}
-							</div>
-						)}
-
-					{questionErrors.linkedItem && (
-						<span className="error-text">{questionErrors.linkedItem}</span>
-					)}
-
-					<div className="batch-editor-actions">
-						<button
-							type="button"
-							className="btn-primary"
-							onClick={handleSaveQuestion}
-						>
-							{editingQuestionId ? (
-								<>
-									<Check size={16} /> Zapisz zmiany
-								</>
-							) : (
-								<>
-									<Plus size={16} /> Dodaj pytanie
-								</>
-							)}
-						</button>
-						{editingQuestionId && (
-							<button
-								type="button"
-								className="btn-secondary"
-								onClick={resetQuestionDraft}
-							>
-								Anuluj edycję
-							</button>
-						)}
-					</div>
-				</div>
-
-				{errors.questions && (
-					<div className="error-text" style={{ marginTop: "10px" }}>
-						{errors.questions}
-					</div>
-				)}
-			</div>
-		);
-	};
-
-	// ============================================================
-	// KROK 4 – główny render
-	// ============================================================
-
-	const renderStep4 = () => {
-		return (
-			<div className="step-content">
-				<h2>Ustawienia zaawansowane</h2>
-
-				{formData.votingMode === "single"
-					? renderSingleLinkSection()
-					: renderBatchQuestions()}
-
-				<div className="form-section">
-					<h3>Pozostałe ustawienia</h3>
-					<div className="form-group">
-						<label>Typ głosowania *</label>
-						<div className="voting-type-options">
-							<button
-								type="button"
-								className={`voting-type-option ${formData.isAnonymous === false ? "active" : ""}`}
-								onClick={() => setFormData({ ...formData, isAnonymous: false })}
-							>
-								<Eye size={24} className="voting-type-icon" />
-								<div className="voting-type-info">
-									<strong>Jawne</strong>
-									<small>Widoczne kto jak głosował</small>
-								</div>
-							</button>
-							<button
-								type="button"
-								className={`voting-type-option ${formData.isAnonymous === true ? "active" : ""}`}
-								onClick={() => setFormData({ ...formData, isAnonymous: true })}
-							>
-								<Lock size={24} className="voting-type-icon" />
-								<div className="voting-type-info">
-									<strong>Niejawne</strong>
-									<small>Ukryte głosy posłów</small>
-								</div>
-							</button>
-						</div>
-						{errors.isAnonymous && (
-							<span className="error-text">{errors.isAnonymous}</span>
-						)}
-					</div>
-
-					<div className="form-group">
-						<label>Wnioskodawca</label>
-						<select
-							value={formData.applicant}
-							onChange={(e) =>
-								setFormData({ ...formData, applicant: e.target.value })
-							}
-						>
-							<option value="">Wybierz wnioskodawcę</option>
-							<option value="marshal">Marszałek Parlamentu</option>
-							<option value="presidium">Prezydium Parlamentu</option>
-							<option value="group_15">Grupa 15 posłów</option>
-							{groups.map((g) => (
-								<option key={g.id} value={String(g.id)}>
-									{g.name}
-								</option>
-							))}
-						</select>
-						{formData.applicant && (
-							<div
-								style={{ marginTop: "6px", fontSize: "13px", color: "#28a745" }}
-							>
-								✓ Wybrano: {getApplicantLabel(formData.applicant)}
-							</div>
-						)}
-					</div>
-
-					<div className="form-group">
-						<label>Kto może zarządzać głosowaniem?</label>
-						<p
-							className="field-hint"
-							style={{
-								fontSize: "13px",
-								color: "#6c757d",
-								marginBottom: "8px",
-							}}
-						>
-							Wybrane osoby będą mogły: edytować głosowanie, aktywować je lub
-							opóźnić jego start, sprawdzić wyniki na żywo.
-						</p>
-						<div
-							className="info-box admin-info"
-							style={{
-								padding: "10px 12px",
-								background: "#e7f0ff",
-								borderRadius: "6px",
-								borderLeft: "3px solid #007bff",
-								marginBottom: "12px",
-								fontSize: "13px",
-								color: "#004085",
-							}}
-						>
-							<p style={{ margin: 0 }}>
-								<strong>Administrator:</strong> Jako admin korzystasz z tych
-								samych praw - nikt nie może Ci ich odebrać. Administratorzy nie
-								są wyświetlani na liście, ponieważ mają pełne uprawnienia do
-								wszystkich głosowań.
-							</p>
-						</div>
-
-						<input
-							type="text"
-							placeholder="Szukaj osoby..."
-							value={searchQueryManagers}
-							onChange={(e) => setSearchQueryManagers(e.target.value)}
-							className="search-input"
-							style={{
-								width: "100%",
-								padding: "8px 12px",
-								border: "1px solid #ddd",
-								borderRadius: "6px",
-								marginBottom: "8px",
-							}}
-						/>
-						<div
-							className="checkbox-grid"
-							style={{
-								display: "grid",
-								gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))",
-								gap: "8px",
-								maxHeight: "200px",
-								overflowY: "auto",
-								padding: "4px",
-								border: "1px solid #eee",
-								borderRadius: "6px",
-							}}
-						>
-							{getFilteredManagers()
-								.filter((user) => user.role !== "admin")
-								.map((user) => (
-									<label
-										key={user.id}
-										className="checkbox-item"
-										style={{
-											display: "flex",
-											alignItems: "center",
-											gap: "8px",
-											padding: "4px 8px",
-											cursor: "pointer",
-											borderRadius: "4px",
-											transition: "background 0.2s",
-										}}
-									>
-										<input
-											type="checkbox"
-											checked={formData.managers?.includes(user.id) || false}
-											onChange={() => handleManagerToggle(user.id)}
-										/>
-										<span style={{ fontSize: "13px" }}>{user.name}</span>
-										{user.group && (
-											<span style={{ fontSize: "11px", color: "#6c757d" }}>
-												({user.group})
-											</span>
-										)}
-									</label>
-								))}
-						</div>
-						{formData.managers && formData.managers.length > 0 && (
-							<div className="selected-info" style={{ marginTop: "12px" }}>
-								<p
-									style={{
-										fontSize: "13px",
-										fontWeight: "500",
-										marginBottom: "6px",
-									}}
-								>
-									Wybrano {formData.managers.length} osób do zarządzania:
-								</p>
-								<div
-									className="selected-tags"
-									style={{
-										display: "flex",
-										flexWrap: "wrap",
-										gap: "6px",
-									}}
-								>
-									{formData.managers.map((id) => {
-										const user = users.find((u) => u.id === id);
-										return user ? (
-											<span
-												key={id}
-												className="manager-tag"
-												style={{
-													display: "inline-flex",
-													alignItems: "center",
-													gap: "6px",
-													padding: "4px 10px",
-													background: "#e9ecef",
-													borderRadius: "20px",
-													fontSize: "12px",
-												}}
-											>
-												{user.name}
-												<button
-													type="button"
-													onClick={() => handleManagerToggle(id)}
-													className="tag-remove"
-													style={{
-														background: "none",
-														border: "none",
-														color: "#dc3545",
-														cursor: "pointer",
-														fontSize: "14px",
-														padding: "0 2px",
-													}}
-												>
-													×
-												</button>
-											</span>
-										) : null;
-									})}
-								</div>
-							</div>
-						)}
-					</div>
-
-					<div className="form-group">
-						<label>Załączniki</label>
-						<div className="file-upload">
-							<input
-								type="file"
-								ref={fileInputRef}
-								onChange={handleFileUpload}
-								multiple
-								style={{ display: "none" }}
-							/>
-							<button
-								type="button"
-								className="btn-upload"
-								onClick={() => fileInputRef.current?.click()}
-							>
-								Wybierz pliki
-							</button>
-							<p className="upload-hint">Maksymalny rozmiar: 10MB</p>
-						</div>
-						<div className="attachments-list">
-							{formData.attachments.map((att) => (
-								<div key={att.id} className="attachment-item">
-									<span>{att.name}</span>
-									<span className="file-size">{formatFileSize(att.size)}</span>
-									<button onClick={() => handleRemoveAttachment(att.id)}>
-										×
-									</button>
-								</div>
-							))}
-						</div>
-					</div>
-				</div>
-			</div>
-		);
-	};
-
-	// ============================================================
-	// KROK 5 – podsumowanie
-	// ============================================================
-
-	const renderStep5 = () => {
-		const resolutionsArray = Array.isArray(resolutions) ? resolutions : [];
-		const amendmentsArray = Array.isArray(amendments) ? amendments : [];
-
-		return (
-			<div className="step-content">
-				<h2>Podsumowanie</h2>
-
-				<div className="summary-grid">
-					<div className="summary-section">
-						<h3>Podstawowe informacje</h3>
-						<div className="summary-item">
-							<span className="summary-label">Tryb:</span>
-							<span className="summary-value">
-								{formData.votingMode === "batch" ? "Zbiorcze" : "Pojedyncze"}
-							</span>
-						</div>
-						<div className="summary-item">
-							<span className="summary-label">Tytuł:</span>
-							<span className="summary-value">{formData.title || "Brak"}</span>
-						</div>
-						<div className="summary-item">
-							<span className="summary-label">Kategoria:</span>
-							<span className="summary-value">
-								{getCategoryLabel(formData.category)}
-							</span>
-						</div>
-						<div className="summary-item">
-							<span className="summary-label">Opis:</span>
-							<span className="summary-value">
-								{formData.description || "Brak"}
-							</span>
-						</div>
-					</div>
-
-					<div className="summary-section">
-						<h3>Odbiorcy</h3>
-						<div className="summary-item">
-							<span className="summary-label">Typ:</span>
-							<span className="summary-value">{getRecipientsLabel()}</span>
-						</div>
-						{formData.recipientsType === "groups" && (
-							<div className="summary-item">
-								<span className="summary-label">Grupy:</span>
-								<span className="summary-value">
-									{getSelectedGroupsNames().join(", ") || "Brak"}
-								</span>
-							</div>
-						)}
-						{formData.recipientsType === "individual" && (
-							<div className="summary-item">
-								<span className="summary-label">Osoby:</span>
-								<span className="summary-value">
-									{formData.selectedMembers
-										.map((id) => getUserDisplay(id))
-										.join(", ") || "Brak"}
-								</span>
-							</div>
-						)}
-					</div>
-
-					<div className="summary-section">
-						<h3>Czas</h3>
-						<div className="summary-item">
-							<span className="summary-label">Rozpoczęcie:</span>
-							<span className="summary-value">
-								{formData.startDateTime
-									? new Date(formData.startDateTime).toLocaleString()
-									: "Brak"}
-							</span>
-						</div>
-						<div className="summary-item">
-							<span className="summary-label">Zakończenie:</span>
-							<span className="summary-value">
-								{formData.durationType === "datetime"
-									? formData.endDateTime
-										? new Date(formData.endDateTime).toLocaleString()
-										: "Brak"
-									: getEndDate()?.toLocaleString() || "Brak"}
-							</span>
-						</div>
-					</div>
-
-					{formData.votingMode === "single" && (
-						<div className="summary-section">
-							<h3>Powiązania</h3>
-							<div className="summary-item">
-								<span className="summary-label">Powiązanie:</span>
-								<span className="summary-value">{getLinkedItemLabel()}</span>
-							</div>
-
-							{formData.linkedItemType === "amendment" && (
-								<>
-									<div className="summary-item">
-										<span className="summary-label">Typ:</span>
-										<span className="summary-value">Poprawka</span>
-									</div>
-									{(() => {
-										const am = amendmentsArray.find(
-											(a) => String(a.id) === String(formData.linkedItemId),
-										);
-										if (am) {
-											return (
-												<>
-													<div className="summary-item">
-														<span className="summary-label">Autor:</span>
-														<span className="summary-value">{am.author}</span>
-													</div>
-													<div className="summary-item">
-														<span className="summary-label">Status:</span>
-														<span className="summary-value">
-															{getStatusLabel(am.status)}
-														</span>
-													</div>
-													<div className="summary-item">
-														<span className="summary-label">Do uchwały:</span>
-														<span className="summary-value">
-															{resolutionsArray.find(
-																(r) => String(r.id) === String(am.resolutionId),
-															)?.title || "Nieznana"}
-														</span>
-													</div>
-												</>
-											);
-										}
-										return null;
-									})()}
-								</>
-							)}
-
-							{formData.linkedItemType === "resolution" && (
-								<>
-									<div className="summary-item">
-										<span className="summary-label">Typ:</span>
-										<span className="summary-value">Uchwała</span>
-									</div>
-									{(() => {
-										const res = resolutionsArray.find(
-											(r) => String(r.id) === String(formData.linkedItemId),
-										);
-										if (res) {
-											return (
-												<>
-													<div className="summary-item">
-														<span className="summary-label">Autor:</span>
-														<span className="summary-value">{res.author}</span>
-													</div>
-													<div className="summary-item">
-														<span className="summary-label">Status:</span>
-														<span className="summary-value">
-															{getStatusLabel(res.status)}
-														</span>
-													</div>
-												</>
-											);
-										}
-										return null;
-									})()}
-								</>
-							)}
-						</div>
-					)}
-
-					{formData.votingMode === "batch" && (
-						<div className="summary-section">
-							<h3>Pytania ({formData.questions.length})</h3>
-							<ol className="summary-questions-list">
-								{formData.questions.map((q) => (
-									<li key={q.id}>
-										<div className="summary-question-text">{q.text}</div>
-										{q.linkedItemType === "resolution" && (
-											<div className="summary-question-link">
-												Uchwała:{" "}
-												{resolutionsArray.find(
-													(r) => String(r.id) === String(q.linkedItemId),
-												)?.title || "Nieznana"}
-											</div>
-										)}
-										{q.linkedItemType === "amendment" && (
-											<div className="summary-question-link">
-												Poprawka #{q.linkedItemId} do uchwały:{" "}
-												{resolutionsArray.find(
-													(r) => String(r.id) === String(q.resolutionId),
-												)?.title || "Nieznana"}
-											</div>
-										)}
-									</li>
-								))}
-							</ol>
-						</div>
-					)}
-
-					<div className="summary-section">
-						<h3>Załączniki</h3>
-						<div className="summary-item">
-							<span className="summary-label">Załączniki:</span>
-							<span className="summary-value">
-								{formData.attachments.length > 0
-									? `${formData.attachments.length} plików`
-									: "Brak"}
-							</span>
-						</div>
-						{formData.attachments.length > 0 && (
-							<div className="attachments-preview">
-								{formData.attachments.map((att) => (
-									<div key={att.id} className="attachment-preview">
-										{att.name} ({formatFileSize(att.size)})
-									</div>
-								))}
-							</div>
-						)}
-					</div>
-
-					{formData.applicant && (
-						<div className="summary-section">
-							<h3>Wnioskodawca</h3>
-							<div className="summary-item">
-								<span className="summary-label">Wnioskodawca:</span>
-								<span className="summary-value">
-									{getApplicantLabel(formData.applicant)}
-								</span>
-							</div>
-						</div>
-					)}
-
-					{formData.managers && formData.managers.length > 0 && (
-						<div className="summary-section">
-							<h3>Zarządzający</h3>
-							<div className="summary-item">
-								<span className="summary-label">Osoby zarządzające:</span>
-								<span className="summary-value">
-									{formData.managers
-										.map((id) => {
-											const user = users.find((u) => u.id === id);
-											return user ? user.name : null;
-										})
-										.filter(Boolean)
-										.join(", ")}
-								</span>
-							</div>
-						</div>
-					)}
-
-					<div className="summary-section">
-						<h3>Ustawienia głosowania</h3>
-						<div className="summary-item">
-							<span className="summary-label">Typ głosowania:</span>
-							<span className="summary-value">
-								{formData.isAnonymous ? (
-									<span
-										style={{
-											color: "#7c3aed",
-											display: "flex",
-											alignItems: "center",
-											gap: "6px",
-										}}
-									>
-										<Lock size={16} /> Niejawne
-									</span>
-								) : (
-									<span
-										style={{
-											color: "#2563eb",
-											display: "flex",
-											alignItems: "center",
-											gap: "6px",
-										}}
-									>
-										<Eye size={16} /> Jawne
-									</span>
-								)}
-							</span>
-						</div>
-					</div>
-				</div>
-			</div>
-		);
-	};
-
-	// ============================================================
-	// Pomocnicze
-	// ============================================================
-
-	const handleFileUpload = async (e) => {
-		const files = Array.from(e.target.files);
-		const validFiles = files.filter((file) => file.size <= 10 * 1024 * 1024);
-
-		const newAttachments = validFiles.map((file) => ({
-			id: Date.now() + Math.random(),
-			name: file.name,
-			size: file.size,
-			type: file.type,
-			file: file,
-			uploadDate: new Date().toISOString(),
-		}));
-
+	const handleFilesChange = (e) => {
+		const files = Array.from(e.target.files || []);
+		if (files.length === 0) return;
 		setFormData((prev) => ({
 			...prev,
-			attachments: [...prev.attachments, ...newAttachments],
+			attachments: [...prev.attachments, ...files],
 		}));
+		e.target.value = "";
 	};
 
-	const handleRemoveAttachment = (attachmentId) => {
+	const handleRemoveAttachment = (index) => {
 		setFormData((prev) => ({
 			...prev,
-			attachments: prev.attachments.filter((a) => a.id !== attachmentId),
+			attachments: prev.attachments.filter((_, idx) => idx !== index),
 		}));
 	};
 
-	const formatFileSize = (bytes) => {
-		if (bytes < 1024) return bytes + " B";
-		if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
-		return (bytes / (1024 * 1024)).toFixed(1) + " MB";
-	};
-
-	const handleSubmit = async () => {
-		if (!validateStep(currentStep)) return;
-
-		setIsSubmitting(true);
+	const handleSubmit = async (e) => {
+		e.preventDefault();
 		setSubmitError("");
 
+		for (let s = 1; s <= 4; s += 1) {
+			if (!validateStep(s)) {
+				setCurrentStep(s);
+				return;
+			}
+		}
+
+		setIsSubmitting(true);
 		try {
-			const votingData = {
-				title: formData.title,
-				description: formData.description,
+			const startIso = toIsoFromLocalInput(formData.startDateTime);
+			const endIso = computedEndDate
+				? computedEndDate.toISOString()
+				: toIsoFromLocalInput(formData.endDateTime);
+
+			if (!startIso || !endIso) {
+				throw new Error(
+					"Nieprawidłowa data rozpoczęcia lub zakończenia głosowania.",
+				);
+			}
+
+			const isExplicitMemberList =
+				formData.recipientsType === "individual" ||
+				formData.recipientsType === "session_present";
+
+			const payload = {
+				title: formData.title.trim(),
+				description: formData.description.trim(),
 				category: formData.category,
 				votingMode: formData.votingMode,
-				questions:
-					formData.votingMode === "batch"
-						? formData.questions.map((q) => ({
-							id: q.id,
-							text: q.text,
-							linkedItemType: q.linkedItemType,
-							linkedItemId: q.linkedItemId || null,
-							resolutionId: q.resolutionId || null,
-						}))
-						: undefined,
-				startTime: formData.startDateTime
-					? new Date(formData.startDateTime).toISOString()
-					: null,
-				endTime:
-					formData.durationType === "datetime"
-						? formData.endDateTime
-							? new Date(formData.endDateTime).toISOString()
-							: null
-						: getEndDate()?.toISOString() || null,
+				questions: formData.votingMode === "batch" ? formData.questions : [],
 				recipientsType: formData.recipientsType,
-				selectedGroups: formData.selectedGroups,
-				selectedMembers: formData.selectedMembers,
+				sessionId:
+					formData.recipientsType === "session_present" &&
+						formData.selectedSessionId
+						? Number(formData.selectedSessionId) || formData.selectedSessionId
+						: null,
+				selectedGroups:
+					formData.recipientsType === "groups" ? formData.selectedGroups : [],
+				selectedMembers: isExplicitMemberList ? formData.selectedMembers : [],
+				startTime: startIso,
+				endTime: endIso,
+				startDateTime: startIso,
+				endDateTime: endIso,
+				startsAt: startIso,
+				endsAt: endIso,
+				durationType: formData.durationType,
+				durationDays: Number(formData.durationDays) || 0,
+				durationHours: Number(formData.durationHours) || 0,
+				durationMinutes: Number(formData.durationMinutes) || 0,
 				linkedItemType:
 					formData.votingMode === "single" ? formData.linkedItemType : "none",
 				linkedItemId:
-					formData.votingMode === "single" ? formData.linkedItemId : "",
-				applicant: formData.applicant,
-				managers: formData.managers || [],
-				quorumRequired: 50,
-				majorityType: "simple",
-				allowAbstain: true,
-				isAnonymous: formData.isAnonymous,
-				requireComment: false,
-				canChangeVote: false,
-				showResultsDuringVoting: false,
-				notifyEmail: false,
-				notifyPush: false,
+					formData.votingMode === "single" && formData.linkedItemType !== "none"
+						? formData.linkedItemId
+						: null,
+				applicant: formData.applicant.trim() || null,
+				managers: formData.managers,
+				isAnonymous: Boolean(formData.isAnonymous),
 			};
-			const response = await fetch("/api/votings", {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					Authorization: `Bearer ${token}`,
-				},
-				body: JSON.stringify(votingData),
-			});
 
-			const rawText = await response.text();
-			let data = {};
-			if (rawText) {
-				try {
-					data = JSON.parse(rawText);
-				} catch {
-					data = { message: rawText };
+			let res;
+			if (isEditMode && votingId) {
+				const editUrl = `/api/votings/${encodeURIComponent(votingId)}`;
+				res = await fetch(editUrl, {
+					method: "PUT",
+					headers: authHeadersRef.current,
+					body: JSON.stringify(payload),
+				});
+				if (res.status === 405 || res.status === 404) {
+					res = await fetch(editUrl, {
+						method: "PATCH",
+						headers: authHeadersRef.current,
+						body: JSON.stringify(payload),
+					});
 				}
+			} else {
+				res = await fetch("/api/votings", {
+					method: "POST",
+					headers: authHeadersRef.current,
+					body: JSON.stringify(payload),
+				});
 			}
 
-			if (!response.ok) {
+			const data = await res.json().catch(() => ({}));
+			if (!res.ok) {
 				throw new Error(
 					data.message ||
-					data.error ||
-					`Serwer zwrócił ${response.status} ${response.statusText}`,
+					(isEditMode
+						? "Nie udało się zapisać zmian w głosowaniu."
+						: "Nie udało się utworzyć głosowania."),
 				);
-			}
-
-			if (formData.attachments.length > 0) {
-				const fd = new FormData();
-				formData.attachments.forEach((att, index) => {
-					if (att.file) {
-						fd.append(`attachment_${index}`, att.file);
-					}
-				});
-
-				const attRes = await fetch(
-					`/api/votings/${data.id}/attachments`,
-					{
-						method: "POST",
-						headers: {
-							Authorization: `Bearer ${token}`,
-						},
-						body: fd,
-					},
-				);
-
-				if (!attRes.ok) {
-					const t = await attRes.text();
-					let msg = `Nie udało się dodać załączników (${attRes.status})`;
-					try {
-						const parsed = JSON.parse(t);
-						if (parsed?.message) msg = parsed.message;
-					} catch {
-						if (t) msg = t;
-					}
-					console.warn(msg);
-				}
 			}
 
 			navigate("/glosowania");
 		} catch (err) {
-			setSubmitError(err.message);
+			setSubmitError(err.message || "Wystąpił błąd podczas zapisu.");
 		} finally {
 			setIsSubmitting(false);
 		}
 	};
 
-	const getEndDate = () => {
-		if (!formData.startDateTime) return null;
-		const end = new Date(formData.startDateTime);
-		end.setTime(
-			end.getTime() +
-			formData.durationDays * 86400000 +
-			formData.durationHours * 3600000 +
-			formData.durationMinutes * 60000,
+	const getRecipientsPreviewLabel = () => {
+		if (formData.recipientsType === "all") return "Wszyscy uprawnieni";
+		if (formData.recipientsType === "groups") {
+			return `Grupy: ${formData.selectedGroups.length}`;
+		}
+		if (formData.recipientsType === "session_present") {
+			return `Obecni uprawnieni: ${formData.selectedMembers.length}`;
+		}
+		return `Osoby: ${formData.selectedMembers.length}`;
+	};
+
+	const renderStep1 = () => (
+		<div className={styles.card}>
+			<div className={styles.cardHead}>
+				<h2>Podstawowe informacje</h2>
+				<p>Określ tryb głosowania, tytuł, kategorię oraz krótki opis.</p>
+			</div>
+
+			<div className={styles.field}>
+				<span className={styles.label}>Tryb głosowania *</span>
+				<div className={styles.choiceGrid}>
+					<button
+						type="button"
+						className={`${styles.choiceCard} ${formData.votingMode === "single" ? styles.choiceCardActive : ""}`}
+						onClick={() =>
+							setFormData((prev) => ({ ...prev, votingMode: "single" }))
+						}
+					>
+						<span className={styles.choiceTitle}>Głosowanie pojedyncze</span>
+						<span className={styles.choiceDesc}>
+							Jedna decyzja, uchwała lub poprawka poddawana głosowaniu.
+						</span>
+					</button>
+
+					<button
+						type="button"
+						className={`${styles.choiceCard} ${formData.votingMode === "batch" ? styles.choiceCardActive : ""}`}
+						onClick={() =>
+							setFormData((prev) => ({ ...prev, votingMode: "batch" }))
+						}
+					>
+						<span className={styles.choiceTitle}>Głosowanie zbiorcze</span>
+						<span className={styles.choiceDesc}>
+							Zestaw uporządkowanych pytań głosowanych w jednej sesji.
+						</span>
+					</button>
+				</div>
+				{errors.votingMode && (
+					<span className={styles.error}>{errors.votingMode}</span>
+				)}
+			</div>
+
+			<div className={styles.field}>
+				<label htmlFor="cv-title" className={styles.label}>
+					Tytuł głosowania *
+				</label>
+				<input
+					id="cv-title"
+					type="text"
+					className={`${styles.input} ${errors.title ? styles.hasError : ""}`}
+					value={formData.title}
+					onChange={(e) => {
+						setFormData((prev) => ({ ...prev, title: e.target.value }));
+						setErrors((prev) => ({ ...prev, title: undefined }));
+					}}
+					placeholder="Np. Przyjęcie porządku obrad lub poprawki nr 3"
+				/>
+				{errors.title && <span className={styles.error}>{errors.title}</span>}
+			</div>
+
+			<div className={styles.row2}>
+				<div className={styles.field}>
+					<label htmlFor="cv-category" className={styles.label}>
+						Kategoria *
+					</label>
+					<select
+						id="cv-category"
+						className={`${styles.select} ${errors.category ? styles.hasError : ""}`}
+						value={formData.category}
+						onChange={(e) => {
+							setFormData((prev) => ({ ...prev, category: e.target.value }));
+							setErrors((prev) => ({ ...prev, category: undefined }));
+						}}
+					>
+						<option value="">— Wybierz kategorię —</option>
+						{Object.entries(CATEGORY_LABELS).map(([val, label]) => (
+							<option key={val} value={val}>
+								{label}
+							</option>
+						))}
+					</select>
+					{errors.category && (
+						<span className={styles.error}>{errors.category}</span>
+					)}
+				</div>
+
+				<div className={styles.field}>
+					<label htmlFor="cv-applicant" className={styles.label}>
+						Wnioskodawca (opcjonalnie)
+					</label>
+					<input
+						id="cv-applicant"
+						type="text"
+						className={styles.input}
+						value={formData.applicant}
+						onChange={(e) =>
+							setFormData((prev) => ({ ...prev, applicant: e.target.value }))
+						}
+						placeholder="Np. Prezydium / Komisja / Klub"
+					/>
+				</div>
+			</div>
+
+			<div className={styles.field}>
+				<label htmlFor="cv-description" className={styles.label}>
+					Opis i kontekst
+				</label>
+				<textarea
+					id="cv-description"
+					className={styles.textarea}
+					value={formData.description}
+					onChange={(e) =>
+						setFormData((prev) => ({ ...prev, description: e.target.value }))
+					}
+					placeholder="Krótki opis czego dotyczy głosowanie, jakie ma skutki lub na jaki dokument się powołuje…"
+				/>
+			</div>
+		</div>
+	);
+
+	const renderStep2 = () => {
+		const selectedSet = new Set(formData.selectedMembers);
+		const excludedCount = Math.max(
+			0,
+			presentCandidates.length - formData.selectedMembers.length,
 		);
-		return end;
+
+		return (
+			<div className={styles.card}>
+				<div className={styles.cardHead}>
+					<h2>Odbiorcy głosowania</h2>
+					<p>Wskaż, kto posiada uprawnienie do oddania głosu.</p>
+				</div>
+
+				<div className={styles.field}>
+					<span className={styles.label}>Zakres uprawnionych</span>
+					<div className={styles.segmented}>
+						<button
+							type="button"
+							className={`${styles.segBtn} ${formData.recipientsType === "all" ? styles.segBtnActive : ""}`}
+							onClick={() => handleRecipientsTypeChange("all")}
+						>
+							Wszyscy uprawnieni
+						</button>
+						<button
+							type="button"
+							className={`${styles.segBtn} ${formData.recipientsType === "session_present" ? styles.segBtnActive : ""}`}
+							onClick={() => handleRecipientsTypeChange("session_present")}
+						>
+							Obecni na posiedzeniu
+						</button>
+						<button
+							type="button"
+							className={`${styles.segBtn} ${formData.recipientsType === "groups" ? styles.segBtnActive : ""}`}
+							onClick={() => handleRecipientsTypeChange("groups")}
+						>
+							Wybrane grupy / komisje
+						</button>
+						<button
+							type="button"
+							className={`${styles.segBtn} ${formData.recipientsType === "individual" ? styles.segBtnActive : ""}`}
+							onClick={() => handleRecipientsTypeChange("individual")}
+						>
+							Wybrane osoby (e-mail)
+						</button>
+					</div>
+					{errors.recipients && (
+						<span className={styles.error}>{errors.recipients}</span>
+					)}
+				</div>
+
+				{formData.recipientsType === "all" && (
+					<div className={styles.infoBox}>
+						Głosowanie będzie dostępne dla wszystkich aktywnych uprawnionych
+						uczestników zgodnie z rolą i przypisaniem w systemie.
+					</div>
+				)}
+
+				{formData.recipientsType === "session_present" && (
+					<div className={styles.sessionBox}>
+						<div className={styles.sessionToolbar}>
+							<div className={styles.sessionSelectWrap}>
+								<label htmlFor="cv-session-select" className={styles.label}>
+									Posiedzenie (źródło frekwencji)
+								</label>
+								<select
+									id="cv-session-select"
+									className={styles.select}
+									value={formData.selectedSessionId}
+									onChange={(e) => handleSessionChange(e.target.value)}
+									disabled={sessions.length === 0 || loadingPresent}
+								>
+									{sessions.length === 0 ? (
+										<option value="">Brak posiedzeń</option>
+									) : (
+										sessions.map((s) => (
+											<option key={s.id} value={String(s.id)}>
+												{s.title || s.name || `Posiedzenie #${s.id}`}
+												{s.date ? ` (${String(s.date).slice(0, 10)})` : ""}
+											</option>
+										))
+									)}
+								</select>
+							</div>
+
+							<button
+								type="button"
+								className={`${styles.btn} ${styles.btnSecondary}`}
+								onClick={() => loadPresentForSession(formData.selectedSessionId)}
+								disabled={!formData.selectedSessionId || loadingPresent}
+							>
+								<RefreshCw size={14} />
+								{loadingPresent ? "Pobieranie…" : "Pobierz z frekwencji"}
+							</button>
+						</div>
+
+						{presentError && (
+							<div className={styles.warnNote}>{presentError}</div>
+						)}
+
+						{loadingPresent ? (
+							<p className={styles.muted}>
+								Pobieranie obecnych z listy frekwencji…
+							</p>
+						) : presentCandidates.length === 0 ? (
+							<p className={styles.muted}>
+								Brak osób oznaczonych jako obecne lub spóźnione dla wybranego
+								posiedzenia.
+							</p>
+						) : (
+							<>
+								<div className={styles.infoBox}>
+									Wczytano z bazy: <strong>{presentCandidates.length}</strong> ·
+									Uprawnionych do głosowania:{" "}
+									<strong>{formData.selectedMembers.length}</strong>
+									{excludedCount > 0 ? ` · Wykluczonych: ${excludedCount}` : ""}
+								</div>
+
+								<p className={styles.hint}>
+									Jeśli ktoś wyszedł z sali lub nie bierze udziału w głosowaniu,
+									możesz go jednym kliknięciem wykluczyć z listy (lub
+									przywrócić).
+								</p>
+
+								<div className={styles.presentList}>
+									{presentCandidates.map((person) => {
+										const included = selectedSet.has(person.id);
+										return (
+											<div
+												key={person.id}
+												className={`${styles.presentRow} ${included ? "" : styles.presentRowExcluded
+													}`}
+											>
+												<div className={styles.presentInfo}>
+													<span className={styles.presentName}>
+														{person.name}
+													</span>
+													{person.club && (
+														<span className={styles.presentClub}>
+															· {person.club}
+														</span>
+													)}
+													<span
+														className={`${styles.presentStatusTag} ${person.status === "late"
+																? styles.presentStatusTagLate
+																: ""
+															}`}
+													>
+														{person.status === "late" ? "Spóźniony" : "Obecny"}
+													</span>
+												</div>
+
+												<button
+													type="button"
+													className={`${styles.btn} ${included ? styles.btnSecondary : styles.btnGhost
+														}`}
+													onClick={() =>
+														handleTogglePresentCandidate(person.id)
+													}
+												>
+													{included ? (
+														<>
+															<UserMinus size={14} />
+															Wyklucz
+														</>
+													) : (
+														<>
+															<UserPlus size={14} />
+															Przywróć
+														</>
+													)}
+												</button>
+											</div>
+										);
+									})}
+								</div>
+							</>
+						)}
+					</div>
+				)}
+
+				{formData.recipientsType === "groups" && (
+					<div className={styles.field}>
+						<label htmlFor="cv-group-search" className={styles.label}>
+							Filtruj grupy i komisje
+						</label>
+						<input
+							id="cv-group-search"
+							type="text"
+							className={styles.input}
+							value={groupSearch}
+							onChange={(e) => setGroupSearch(e.target.value)}
+							placeholder="Wpisz nazwę grupy lub komisji…"
+						/>
+
+						<div className={styles.listBox}>
+							{filteredGroups.length === 0 ? (
+								<p className={styles.muted}>Brak grup spełniających kryteria.</p>
+							) : (
+								filteredGroups.map((group) => {
+									const checked = formData.selectedGroups.includes(group.id);
+									const count =
+										group.memberCount ??
+										members.filter((m) => m.group === group.name).length;
+									return (
+										<label
+											key={group.id}
+											className={`${styles.checkRow} ${checked ? styles.checkRowChecked : ""}`}
+										>
+											<input
+												type="checkbox"
+												checked={checked}
+												onChange={() => handleGroupToggle(group.id)}
+											/>
+											<span className={styles.checkMain}>{group.name}</span>
+											<span className={styles.badgeNeutral}>{count} osób</span>
+										</label>
+									);
+								})
+							)}
+						</div>
+					</div>
+				)}
+
+				{formData.recipientsType === "individual" && (
+					<div className={styles.field}>
+						<label htmlFor="cv-emails-input" className={styles.label}>
+							Dodaj osoby po adresie e-mail
+						</label>
+						<p className={styles.hint}>
+							Możesz wkleić kilka adresów naraz (oddzielonych spacją,
+							przecinkiem, średnikiem lub nową linią).
+						</p>
+
+						<div className={styles.emailRow}>
+							<textarea
+								id="cv-emails-input"
+								className={styles.textarea}
+								value={memberEmailsInput}
+								onChange={(e) => setMemberEmailsInput(e.target.value)}
+								onKeyDown={(e) => {
+									if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+										e.preventDefault();
+										handleAddMembersFromEmails();
+									}
+								}}
+								placeholder="np. jan.kowalski@domena.pl, anna.nowak@domena.pl"
+							/>
+							<button
+								type="button"
+								className={`${styles.btn} ${styles.btnPrimary}`}
+								onClick={handleAddMembersFromEmails}
+								disabled={!memberEmailsInput.trim()}
+							>
+								<Plus size={15} />
+								Dopasuj
+							</button>
+						</div>
+
+						{addedFeedback && <div className={styles.okNote}>{addedFeedback}</div>}
+
+						{unmatchedEmails.length > 0 && (
+							<div className={styles.warnNote}>
+								<strong>Nie znaleziono konta dla:</strong>{" "}
+								{unmatchedEmails.join(", ")}
+							</div>
+						)}
+
+						<div className={styles.chips}>
+							{formData.selectedMembers.length === 0 ? (
+								<span className={styles.muted}>
+									Nie wybrano jeszcze żadnych osób.
+								</span>
+							) : (
+								formData.selectedMembers.map((id) => (
+									<span key={id} className={styles.chip}>
+										{getUserLabel(id)}
+										<button
+											type="button"
+											aria-label="Usuń osobę"
+											onClick={() => handleRemoveMember(id)}
+										>
+											<X size={13} />
+										</button>
+									</span>
+								))
+							)}
+						</div>
+					</div>
+				)}
+			</div>
+		);
 	};
 
-	const getCategoryLabel = (category) => {
-		const labels = {
-			amendment: "Poprawka",
-			committee: "Komisja",
-			resolution: "Uchwała",
-			law: "Ustawa",
-			budget: "Budżet",
-			other: "Inne",
-		};
-		return labels[category] || category;
+	const renderStep3 = () => (
+		<div className={styles.card}>
+			<div className={styles.cardHead}>
+				<h2>Czas i harmonogram głosowania</h2>
+				<p>
+					Ustal moment otwarcia głosowania oraz datę zakończenia lub długość
+					trwania.
+				</p>
+			</div>
+
+			<div className={styles.field}>
+				<label htmlFor="cv-start" className={styles.label}>
+					Data i godzina rozpoczęcia *
+				</label>
+				<input
+					id="cv-start"
+					type="datetime-local"
+					className={`${styles.input} ${errors.startDateTime ? styles.hasError : ""}`}
+					value={formData.startDateTime}
+					onChange={(e) => {
+						setFormData((prev) => ({
+							...prev,
+							startDateTime: e.target.value,
+						}));
+						setErrors((prev) => ({ ...prev, startDateTime: undefined }));
+					}}
+				/>
+				{errors.startDateTime && (
+					<span className={styles.error}>{errors.startDateTime}</span>
+				)}
+			</div>
+
+			<div className={styles.field}>
+				<span className={styles.label}>Sposób określenia końca głosowania</span>
+				<div className={styles.segmented}>
+					<button
+						type="button"
+						className={`${styles.segBtn} ${formData.durationType === "datetime" ? styles.segBtnActive : ""}`}
+						onClick={() =>
+							setFormData((prev) => ({ ...prev, durationType: "datetime" }))
+						}
+					>
+						Konkretna data i godzina
+					</button>
+					<button
+						type="button"
+						className={`${styles.segBtn} ${formData.durationType === "duration" ? styles.segBtnActive : ""}`}
+						onClick={() =>
+							setFormData((prev) => ({ ...prev, durationType: "duration" }))
+						}
+					>
+						Określony czas trwania
+					</button>
+				</div>
+			</div>
+
+			{formData.durationType === "datetime" ? (
+				<div className={styles.field}>
+					<label htmlFor="cv-end" className={styles.label}>
+						Data i godzina zakończenia *
+					</label>
+					<input
+						id="cv-end"
+						type="datetime-local"
+						className={`${styles.input} ${errors.endDateTime ? styles.hasError : ""}`}
+						value={formData.endDateTime}
+						onChange={(e) => {
+							setFormData((prev) => ({
+								...prev,
+								endDateTime: e.target.value,
+							}));
+							setErrors((prev) => ({ ...prev, endDateTime: undefined }));
+						}}
+					/>
+					{errors.endDateTime && (
+						<span className={styles.error}>{errors.endDateTime}</span>
+					)}
+				</div>
+			) : (
+				<div className={styles.field}>
+					<span className={styles.label}>Czas trwania od rozpoczęcia</span>
+					<div className={styles.durationGrid}>
+						<div className={styles.miniField}>
+							<label htmlFor="cv-days">Dni</label>
+							<input
+								id="cv-days"
+								type="number"
+								min="0"
+								className={styles.input}
+								value={formData.durationDays}
+								onChange={(e) =>
+									setFormData((prev) => ({
+										...prev,
+										durationDays: Math.max(0, parseInt(e.target.value, 10) || 0),
+									}))
+								}
+							/>
+						</div>
+						<div className={styles.miniField}>
+							<label htmlFor="cv-hours">Godziny</label>
+							<input
+								id="cv-hours"
+								type="number"
+								min="0"
+								max="23"
+								className={styles.input}
+								value={formData.durationHours}
+								onChange={(e) =>
+									setFormData((prev) => ({
+										...prev,
+										durationHours: Math.min(
+											23,
+											Math.max(0, parseInt(e.target.value, 10) || 0),
+										),
+									}))
+								}
+							/>
+						</div>
+						<div className={styles.miniField}>
+							<label htmlFor="cv-minutes">Minuty</label>
+							<input
+								id="cv-minutes"
+								type="number"
+								min="0"
+								max="59"
+								className={styles.input}
+								value={formData.durationMinutes}
+								onChange={(e) =>
+									setFormData((prev) => ({
+										...prev,
+										durationMinutes: Math.min(
+											59,
+											Math.max(0, parseInt(e.target.value, 10) || 0),
+										),
+									}))
+								}
+							/>
+						</div>
+					</div>
+					{errors.duration && (
+						<span className={styles.error}>{errors.duration}</span>
+					)}
+				</div>
+			)}
+
+			{computedEndDate && (
+				<div className={styles.infoBox}>
+					Przewidywane zakończenie głosowania:{" "}
+					<strong>{computedEndDate.toLocaleString("pl-PL")}</strong>
+				</div>
+			)}
+		</div>
+	);
+
+	const renderLinkPicker = ({
+		linkedType,
+		onChangeType,
+		resId,
+		onPickRes,
+		amdId,
+		onPickAmd,
+		errorText,
+		compact = false,
+	}) => {
+		const pendingAmendments = getPendingAmendmentsForResolution(resId);
+
+		return (
+			<div className={compact ? styles.subbox : styles.field}>
+				<span className={styles.label}>Powiązanie z dokumentem</span>
+				<div className={styles.segmented}>
+					<button
+						type="button"
+						className={`${styles.segBtn} ${linkedType === "none" ? styles.segBtnActive : ""}`}
+						onClick={() => onChangeType("none")}
+					>
+						Brak
+					</button>
+					<button
+						type="button"
+						className={`${styles.segBtn} ${linkedType === "resolution" ? styles.segBtnActive : ""}`}
+						onClick={() => onChangeType("resolution")}
+					>
+						Uchwała
+					</button>
+					<button
+						type="button"
+						className={`${styles.segBtn} ${linkedType === "amendment" ? styles.segBtnActive : ""}`}
+						onClick={() => onChangeType("amendment")}
+					>
+						Poprawka do uchwały
+					</button>
+				</div>
+
+				{(linkedType === "resolution" || linkedType === "amendment") && (
+					<div className={styles.pickerStack}>
+						<input
+							type="text"
+							className={styles.input}
+							value={resolutionSearch}
+							onChange={(e) => setResolutionSearch(e.target.value)}
+							placeholder="Szukaj uchwały po tytule…"
+						/>
+
+						<div className={styles.pickerList}>
+							{filteredResolutions.length === 0 ? (
+								<p className={styles.muted}>Brak pasujących uchwał.</p>
+							) : (
+								filteredResolutions.map((res) => {
+									const isPicked = String(res.id) === String(resId);
+									const badge = getStatusBadgeStyle(res.status);
+									return (
+										<button
+											key={res.id}
+											type="button"
+											className={`${styles.pickerItem} ${isPicked ? styles.pickerItemSelected : ""}`}
+											onClick={() => onPickRes(res.id)}
+										>
+											<span className={styles.pickerTitle}>{res.title}</span>
+											<span
+												className={styles.statusPill}
+												style={{
+													backgroundColor: badge.bg,
+													color: badge.color,
+													borderColor: badge.border,
+												}}
+											>
+												{getStatusLabel(res.status)}
+											</span>
+										</button>
+									);
+								})
+							)}
+						</div>
+
+						{linkedType === "amendment" && resId && (
+							<div className={styles.field}>
+								<span className={styles.label}>
+									Poprawka oczekująca dla wybranej uchwały
+								</span>
+								{pendingAmendments.length === 0 ? (
+									<p className={styles.muted}>
+										Brak oczekujących poprawek dla tej uchwały.
+									</p>
+								) : (
+									<div className={styles.pickerList}>
+										{pendingAmendments.map((amd, idx) => {
+											const active = String(amd.id) === String(amdId);
+											return (
+												<button
+													key={amd.id}
+													type="button"
+													className={`${styles.pickerItem} ${active ? styles.pickerItemSelected : ""}`}
+													onClick={() => onPickAmd(amd.id)}
+												>
+													<span className={styles.pickerTitle}>
+														Poprawka #{amd.id} ({idx + 1}) —{" "}
+														{amd.author || "Autor nieznany"}
+													</span>
+													<span className={styles.badgeNeutral}>
+														{getStatusLabel(amd.status || "pending")}
+													</span>
+												</button>
+											);
+										})}
+									</div>
+								)}
+							</div>
+						)}
+					</div>
+				)}
+
+				{errorText && <span className={styles.error}>{errorText}</span>}
+			</div>
+		);
 	};
 
-	const getRecipientsLabel = () => {
-		const types = {
-			all: "Wszyscy parlamentarzyści",
-			groups: "Wybrane grupy/komisje",
-			individual: "Wybrane osoby",
-		};
-		return types[formData.recipientsType] || formData.recipientsType;
-	};
+	const renderStep4 = () => (
+		<div className={styles.card}>
+			<div className={styles.cardHead}>
+				<h2>Treść głosowania, tajność i załączniki</h2>
+				<p>
+					Skonfiguruj pytania lub powiązanie z dokumentem, tryb tajności oraz
+					opcjonalne załączniki.
+				</p>
+			</div>
 
-	const getSelectedGroupsNames = () => {
-		return groups
-			.filter((g) => formData.selectedGroups.includes(g.id))
-			.map((g) => g.name);
-	};
+			{formData.votingMode === "single" ? (
+				renderLinkPicker({
+					linkedType: formData.linkedItemType,
+					onChangeType: handleLinkedItemTypeChange,
+					resId: selectedResolution,
+					onPickRes: handleSingleResolutionPick,
+					amdId: selectedAmendment,
+					onPickAmd: handleSingleAmendmentPick,
+					errorText: errors.linkedItem,
+				})
+			) : (
+				<div className={styles.field}>
+					<span className={styles.label}>Pytania w głosowaniu zbiorczym *</span>
 
-	const getApplicantLabel = (applicant) => {
-		const found = groups.find((g) => g.id === applicant);
-		if (found) return found.name;
+					<div className={styles.questionBuilder}>
+						<div className={styles.builderTop}>
+							<strong>
+								{editingQuestionId
+									? "Edycja wybranego pytania"
+									: "Nowe pytanie do listy"}
+							</strong>
+							{editingQuestionId && (
+								<button
+									type="button"
+									className={styles.linkBtn}
+									onClick={resetQuestionDraft}
+								>
+									Anuluj edycję
+								</button>
+							)}
+						</div>
 
-		const labels = {
-			marshal: "Marszałek Parlamentu",
-			presidium: "Prezydium Parlamentu",
-			group_15: "Grupa 15 posłów",
-			individual: "Pojedynczy poseł",
-		};
-		return labels[applicant] || applicant || "Nie wybrano";
-	};
+						<input
+							type="text"
+							className={`${styles.input} ${questionErrors.text ? styles.hasError : ""}`}
+							value={questionDraft.text}
+							onChange={(e) => {
+								setQuestionDraft((prev) => ({ ...prev, text: e.target.value }));
+								setQuestionErrors((prev) => ({ ...prev, text: undefined }));
+							}}
+							placeholder="Treść pytania głosowanego…"
+						/>
+						{questionErrors.text && (
+							<span className={styles.error}>{questionErrors.text}</span>
+						)}
 
-	const getLinkedItemLabel = () => {
-		if (!formData.linkedItemType || formData.linkedItemType === "none") {
-			return "Brak powiązania";
-		}
+						{renderLinkPicker({
+							linkedType: questionDraft.linkedItemType,
+							onChangeType: (t) =>
+								setQuestionDraft((prev) => ({
+									...prev,
+									linkedItemType: t,
+									linkedItemId: "",
+									resolutionId: "",
+								})),
+							resId: questionDraft.resolutionId,
+							onPickRes: (rId) =>
+								setQuestionDraft((prev) => ({
+									...prev,
+									resolutionId: String(rId),
+									linkedItemId:
+										prev.linkedItemType === "resolution" ? String(rId) : "",
+								})),
+							amdId: questionDraft.linkedItemId,
+							onPickAmd: (aId) =>
+								setQuestionDraft((prev) => ({
+									...prev,
+									linkedItemId: String(aId),
+								})),
+							errorText: questionErrors.linkedItem,
+							compact: true,
+						})}
 
-		const resolutionsArray = Array.isArray(resolutions) ? resolutions : [];
-		const amendmentsArray = Array.isArray(amendments) ? amendments : [];
+						<div className={styles.builderActions}>
+							<button
+								type="button"
+								className={`${styles.btn} ${styles.btnPrimary}`}
+								onClick={handleSaveQuestion}
+							>
+								<Check size={15} />
+								{editingQuestionId ? "Zapisz zmianę pytania" : "Dodaj pytanie"}
+							</button>
+						</div>
+					</div>
 
-		if (formData.linkedItemType === "resolution") {
-			const item = resolutionsArray.find(
-				(r) => String(r.id) === String(formData.linkedItemId),
-			);
-			return item ? `Uchwała: ${item.title}` : "Nie wybrano";
-		}
+					{errors.questions && (
+						<span className={styles.error}>{errors.questions}</span>
+					)}
 
-		if (formData.linkedItemType === "amendment") {
-			const item = amendmentsArray.find(
-				(a) => String(a.id) === String(formData.linkedItemId),
-			);
-			return item ? `Poprawka: ${item.title || `#${item.id}`}` : "Nie wybrano";
-		}
+					<div className={styles.questionsList}>
+						{formData.questions.length === 0 ? (
+							<p className={styles.muted}>
+								Lista pytań jest pusta. Dodaj przynajmniej jedno pytanie powyżej.
+							</p>
+						) : (
+							formData.questions.map((q, idx) => (
+								<div key={q.id} className={styles.questionCard}>
+									<div className={styles.questionMain}>
+										<span className={styles.qIndex}>#{idx + 1}</span>
+										<div>
+											<div className={styles.qText}>{q.text}</div>
+											{q.linkedItemType !== "none" && (
+												<div className={styles.qMeta}>
+													Powiązanie:{" "}
+													{q.linkedItemType === "resolution"
+														? `Uchwała #${q.linkedItemId}`
+														: `Poprawka #${q.linkedItemId}`}
+												</div>
+											)}
+										</div>
+									</div>
 
-		return "Nie wybrano";
+									<div className={styles.qActions}>
+										<button
+											type="button"
+											className={styles.iconBtn}
+											title="Wyżej"
+											disabled={idx === 0}
+											onClick={() => handleMoveQuestion(q.id, "up")}
+										>
+											<ChevronUp size={15} />
+										</button>
+										<button
+											type="button"
+											className={styles.iconBtn}
+											title="Niżej"
+											disabled={idx === formData.questions.length - 1}
+											onClick={() => handleMoveQuestion(q.id, "down")}
+										>
+											<ChevronDown size={15} />
+										</button>
+										<button
+											type="button"
+											className={styles.iconBtn}
+											title="Edytuj"
+											onClick={() => handleStartEditQuestion(q)}
+										>
+											<Pencil size={14} />
+										</button>
+										<button
+											type="button"
+											className={`${styles.iconBtn} ${styles.iconBtnDanger}`}
+											title="Usuń"
+											onClick={() => handleDeleteQuestion(q.id)}
+										>
+											<Trash2 size={14} />
+										</button>
+									</div>
+								</div>
+							))
+						)}
+					</div>
+				</div>
+			)}
+
+			<div className={styles.field}>
+				<span className={styles.label}>Jawność głosowania</span>
+				<div className={styles.choiceGrid}>
+					<button
+						type="button"
+						className={`${styles.choiceCard} ${!formData.isAnonymous ? styles.choiceCardActive : ""}`}
+						onClick={() =>
+							setFormData((prev) => ({ ...prev, isAnonymous: false }))
+						}
+					>
+						<span className={styles.choiceTitle}>
+							<Eye size={15} /> Głosowanie jawne
+						</span>
+						<span className={styles.choiceDesc}>
+							Oddane głosy są przypisane do głosujących osób.
+						</span>
+					</button>
+
+					<button
+						type="button"
+						className={`${styles.choiceCard} ${formData.isAnonymous ? styles.choiceCardActive : ""}`}
+						onClick={() =>
+							setFormData((prev) => ({ ...prev, isAnonymous: true }))
+						}
+					>
+						<span className={styles.choiceTitle}>
+							<EyeOff size={15} /> Głosowanie tajne
+						</span>
+						<span className={styles.choiceDesc}>
+							Tożsamość głosującego nie jest powiązana z oddanym głosem.
+						</span>
+					</button>
+				</div>
+			</div>
+
+			<div className={styles.field}>
+				<span className={styles.label}>Osoby zarządzające (opcjonalnie)</span>
+				<input
+					type="text"
+					className={styles.input}
+					value={managerSearch}
+					onChange={(e) => setManagerSearch(e.target.value)}
+					placeholder="Szukaj po imieniu, nazwisku lub roli…"
+				/>
+				<div className={`${styles.listBox} ${styles.listCompact}`}>
+					{filteredManagers.map((u) => {
+						const checked = formData.managers.includes(u.id);
+						return (
+							<label
+								key={u.id}
+								className={`${styles.checkRow} ${checked ? styles.checkRowChecked : ""}`}
+							>
+								<input
+									type="checkbox"
+									checked={checked}
+									onChange={() => handleManagerToggle(u.id)}
+								/>
+								<span className={styles.checkMain}>
+									{u.name || u.username}
+								</span>
+								<span className={styles.badgeNeutral}>
+									{u.role || "użytkownik"}
+								</span>
+							</label>
+						);
+					})}
+				</div>
+			</div>
+
+			<div className={styles.field}>
+				<span className={styles.label}>Załączniki (opcjonalnie)</span>
+				<div className={styles.attachBar}>
+					<input
+						ref={fileInputRef}
+						type="file"
+						multiple
+						style={{ display: "none" }}
+						onChange={handleFilesChange}
+					/>
+					<button
+						type="button"
+						className={`${styles.btn} ${styles.btnSecondary}`}
+						onClick={() => fileInputRef.current?.click()}
+					>
+						<Plus size={15} />
+						Dodaj pliki
+					</button>
+				</div>
+
+				{formData.attachments.length > 0 && (
+					<ul className={styles.fileList}>
+						{formData.attachments.map((file, i) => (
+							<li key={`${file.name || "file"}-${i}`}>
+								<span>{typeof file === "string" ? file : file.name}</span>
+								<button
+									type="button"
+									className={`${styles.iconBtn} ${styles.iconBtnDanger}`}
+									onClick={() => handleRemoveAttachment(i)}
+								>
+									<X size={14} />
+								</button>
+							</li>
+						))}
+					</ul>
+				)}
+			</div>
+		</div>
+	);
+
+	const renderStep5 = () => {
+		const linkedRes = resolutions.find(
+			(r) => String(r.id) === String(selectedResolution || formData.linkedItemId),
+		);
+
+		return (
+			<div className={styles.card}>
+				<div className={styles.cardHead}>
+					<h2>
+						{isEditMode
+							? "Podsumowanie przed zapisaniem zmian"
+							: "Podsumowanie przed utworzeniem"}
+					</h2>
+					<p>
+						Sprawdź wszystkie ustawienia. Możesz w każdej chwili wrócić do
+						wybranego kroku i poprawić dane.
+					</p>
+				</div>
+
+				<dl className={styles.summaryGrid}>
+					<div>
+						<dt>Tytuł</dt>
+						<dd>{formData.title || "—"}</dd>
+					</div>
+					<div>
+						<dt>Tryb i kategoria</dt>
+						<dd>
+							{formData.votingMode === "batch" ? "Zbiorcze" : "Pojedyncze"} ·{" "}
+							{CATEGORY_LABELS[formData.category] || "—"}
+						</dd>
+					</div>
+					<div>
+						<dt>Odbiorcy</dt>
+						<dd>{getRecipientsPreviewLabel()}</dd>
+					</div>
+					<div>
+						<dt>Rozpoczęcie</dt>
+						<dd>
+							{formData.startDateTime
+								? new Date(formData.startDateTime).toLocaleString("pl-PL")
+								: "—"}
+						</dd>
+					</div>
+					<div>
+						<dt>Zakończenie</dt>
+						<dd>
+							{computedEndDate
+								? computedEndDate.toLocaleString("pl-PL")
+								: "—"}
+						</dd>
+					</div>
+					<div>
+						<dt>Tajność</dt>
+						<dd>{formData.isAnonymous ? "Głosowanie tajne" : "Głosowanie jawne"}</dd>
+					</div>
+				</dl>
+
+				{formData.description && (
+					<div className={styles.summaryBlock}>
+						<strong>Opis</strong>
+						<p>{formData.description}</p>
+					</div>
+				)}
+
+				{formData.votingMode === "single" ? (
+					<div className={styles.summaryBlock}>
+						<strong>Powiązanie</strong>
+						<p>
+							{formData.linkedItemType === "none" && "Brak powiązania"}
+							{formData.linkedItemType === "resolution" &&
+								`Uchwała: ${linkedRes?.title || `#${formData.linkedItemId}`}`}
+							{formData.linkedItemType === "amendment" &&
+								`Poprawka #${formData.linkedItemId} (uchwała: ${linkedRes?.title || `#${selectedResolution}`})`}
+						</p>
+					</div>
+				) : (
+					<div className={styles.summaryBlock}>
+						<strong>Pytania ({formData.questions.length})</strong>
+						<ol className={styles.summaryOl}>
+							{formData.questions.map((q) => (
+								<li key={q.id}>{q.text}</li>
+							))}
+						</ol>
+					</div>
+				)}
+			</div>
+		);
 	};
 
 	if (loading) {
 		return (
-			<div className="create-voting-page">
-				<h2>Ładowanie danych...</h2>
-			</div>
-		);
-	}
-
-	if (error) {
-		return (
-			<div className="create-voting-page">
-				<h2>Błąd: {error}</h2>
-				<button onClick={() => window.location.reload()}>
-					Spróbuj ponownie
-				</button>
-			</div>
-		);
-	}
-
-	const renderStepIndicator = () => (
-		<div className="step-indicator">
-			{[
-				{ num: 1, label: "Podstawowe informacje" },
-				{ num: 2, label: "Odbiorcy głosowania" },
-				{ num: 3, label: "Czas i data" },
-				{ num: 4, label: "Ustawienia zaawansowane" },
-				{ num: 5, label: "Podsumowanie" },
-			].map((step) => (
-				<div
-					key={step.num}
-					className={`step ${currentStep === step.num ? "active" : ""} ${currentStep > step.num ? "completed" : ""}`}
-					onClick={() => currentStep > step.num && setCurrentStep(step.num)}
-				>
-					<div className="step-number">
-						{currentStep > step.num ? "✓" : step.num}
-					</div>
-					<span className="step-label">{step.label}</span>
+			<div className={styles.page}>
+				<div className={styles.loading}>
+					{isEditMode
+						? "Ładowanie danych głosowania do edycji…"
+						: "Ładowanie formularza głosowania…"}
 				</div>
-			))}
-		</div>
-	);
+			</div>
+		);
+	}
 
 	return (
-		<div className="create-voting-page">
-			<div className="create-voting-header">
-				<div>
-					<h1>Utwórz nowe głosowanie</h1>
-					<p>Skonfiguruj parametry głosowania zgodnie ze statutem</p>
+		<div className={styles.page}>
+			<header className={styles.topbar}>
+				<div className={styles.topbarMain}>
+					<p className={styles.eyebrow}>Głosowania</p>
+					<h1 className={styles.title}>
+						{isEditMode ? `Edycja głosowania #${votingId}` : "Nowe głosowanie"}
+					</h1>
+					<p className={styles.subtitle}>
+						{isEditMode
+							? "Zaktualizuj ustawienia głosowania w 5 przejrzystych krokach."
+							: "Utwórz głosowanie pojedyncze lub zbiorcze w 5 przejrzystych krokach."}
+					</p>
 				</div>
 				<button
 					type="button"
-					className="btn-cancel"
+					className={`${styles.btn} ${styles.btnGhost}`}
 					onClick={() => navigate("/glosowania")}
 				>
-					Anuluj
+					<ArrowLeft size={15} />
+					Wróć do listy
 				</button>
-			</div>
+			</header>
 
-			{submitError && <div className="submit-error">{submitError}</div>}
+			{loadError && (
+				<div className={`${styles.alert} ${styles.alertWarn}`}>{loadError}</div>
+			)}
+			{submitError && (
+				<div className={`${styles.alert} ${styles.alertError}`}>
+					{submitError}
+				</div>
+			)}
 
-			{renderStepIndicator()}
+			<nav className={styles.stepper} aria-label="Kroki tworzenia głosowania">
+				{STEPS.map((step) => {
+					const isDone = step.id < currentStep;
+					const isCurrent = step.id === currentStep;
+					return (
+						<button
+							key={step.id}
+							type="button"
+							className={`${styles.step} ${isCurrent ? styles.stepCurrent : ""} ${isDone ? styles.stepDone : ""}`}
+							onClick={() => goToStep(step.id)}
+						>
+							<span className={styles.stepNum}>
+								{isDone ? <Check size={13} /> : step.id}
+							</span>
+							<span>{step.title}</span>
+						</button>
+					);
+				})}
+			</nav>
 
-			<div className="form-container">
-				{currentStep === 1 && renderStep1()}
-				{currentStep === 2 && renderStep2()}
-				{currentStep === 3 && renderStep3()}
-				{currentStep === 4 && renderStep4()}
-				{currentStep === 5 && renderStep5()}
-			</div>
+			<div className={styles.layout}>
+				<form className={styles.main} onSubmit={handleSubmit} noValidate>
+					{currentStep === 1 && renderStep1()}
+					{currentStep === 2 && renderStep2()}
+					{currentStep === 3 && renderStep3()}
+					{currentStep === 4 && renderStep4()}
+					{currentStep === 5 && renderStep5()}
 
-			<div className="form-actions">
-				{currentStep > 1 && (
-					<button
-						type="button"
-						className="btn-secondary"
-						onClick={handlePrevStep}
-						disabled={isSubmitting}
-					>
-						Wstecz
-					</button>
-				)}
-				{currentStep < 5 ? (
-					<button
-						type="button"
-						className="btn-primary"
-						onClick={handleNextStep}
-						disabled={isSubmitting}
-					>
-						Dalej
-					</button>
-				) : (
-					<button
-						type="button"
-						className="btn-primary btn-submit"
-						onClick={handleSubmit}
-						disabled={isSubmitting}
-					>
-						{isSubmitting ? "Tworzenie..." : "Utwórz głosowanie"}
-					</button>
-				)}
+					<div className={styles.footerNav}>
+						<button
+							type="button"
+							className={`${styles.btn} ${styles.btnSecondary}`}
+							onClick={handlePrevStep}
+							disabled={currentStep === 1 || isSubmitting}
+						>
+							<ArrowLeft size={15} />
+							Poprzedni krok
+						</button>
+
+						{currentStep < 5 ? (
+							<button
+								type="button"
+								className={`${styles.btn} ${styles.btnPrimary}`}
+								onClick={handleNextStep}
+								disabled={isSubmitting}
+							>
+								Następny krok
+								<ArrowRight size={15} />
+							</button>
+						) : (
+							<button
+								type="submit"
+								className={`${styles.btn} ${styles.btnPrimary}`}
+								disabled={isSubmitting}
+							>
+								<Check size={15} />
+								{isSubmitting
+									? isEditMode
+										? "Zapisywanie…"
+										: "Tworzenie…"
+									: isEditMode
+										? "Zapisz zmiany"
+										: "Utwórz głosowanie"}
+							</button>
+						)}
+					</div>
+				</form>
+
+				<aside className={styles.previewCard} aria-label="Podgląd głosowania">
+					<div className={styles.previewHead}>
+						<Vote size={15} />
+						<span>Podgląd</span>
+					</div>
+
+					<div className={styles.previewTitle}>
+						{formData.title.trim() || "Brak tytułu"}
+					</div>
+
+					<div className={styles.previewRow}>
+						<FileText size={14} />
+						<span>
+							{formData.votingMode === "batch"
+								? `Zbiorcze (${formData.questions.length} pytań)`
+								: "Pojedyncze"}{" "}
+							· {CATEGORY_LABELS[formData.category] || "bez kategorii"}
+						</span>
+					</div>
+
+					<div className={styles.previewRow}>
+						<Users size={14} />
+						<span>{getRecipientsPreviewLabel()}</span>
+					</div>
+
+					<div className={styles.previewRow}>
+						<Clock size={14} />
+						<span>
+							{formData.startDateTime
+								? new Date(formData.startDateTime).toLocaleString("pl-PL")
+								: "Termin nieustalony"}
+						</span>
+					</div>
+
+					<div className={styles.previewTag}>
+						{formData.isAnonymous ? "Tajne" : "Jawne"}
+					</div>
+				</aside>
 			</div>
 		</div>
 	);

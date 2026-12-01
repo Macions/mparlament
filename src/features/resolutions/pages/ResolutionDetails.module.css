@@ -1250,3 +1250,49 @@
 		justify-content: center;
 	}
 }
+
+.btnWarn {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 38px;
+	padding: 0 14px;
+	border-radius: 6px;
+	font-size: 13px;
+	font-weight: 500;
+	cursor: pointer;
+	text-decoration: none;
+	background: #f5ecd7;
+	border: 1px solid #e2cfa3;
+	color: #7a5514;
+	transition:
+		background 120ms ease,
+		border-color 120ms ease,
+		color 120ms ease,
+		box-shadow 120ms ease;
+	white-space: nowrap;
+}
+
+.btnWarn:hover {
+	background: #ebdcb8;
+	border-color: #d4bc88;
+}
+
+.btnWarn:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+
+.btnWarn:focus-visible {
+	outline: none;
+	box-shadow: 0 0 0 3px rgba(122, 85, 20, 0.2);
+}
+
+.actionsBar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+	align-items: center;
+	padding-top: 24px;
+	border-top: 1px solid #e6e2da;
+}

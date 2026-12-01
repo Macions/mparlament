@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import styles from "./Coordination.module.css";
 
 const API = "/api";
@@ -25,6 +25,7 @@ const TABS = [
 	{ key: "sessions", label: "Posiedzenia" },
 	{ key: "members", label: "Członkowie" },
 	{ key: "assign", label: "Przypisanie" },
+	{ key: "resolutions", label: "Uchwały" },
 ];
 
 export default function Coordination() {
@@ -35,7 +36,7 @@ export default function Coordination() {
 			<header className={styles.topbar}>
 				<h1 className={styles.title}>Koordynacja</h1>
 				<p className={styles.subtitle}>
-					Zarządzanie posiedzeniami, członkami i przypisaniem parlamentarzystów.
+					Zarządzanie posiedzeniami, członkami, przypisaniem i uchwałami.
 				</p>
 			</header>
 
@@ -57,6 +58,7 @@ export default function Coordination() {
 			{tab === "sessions" && <SessionsPanel />}
 			{tab === "members" && <MembersPanel />}
 			{tab === "assign" && <AssignPanel />}
+			{tab === "resolutions" && <ResolutionsPanel />}
 		</div>
 	);
 }
@@ -676,6 +678,458 @@ function AssignPanel() {
 						</tbody>
 					</table>
 				</>
+			)}
+		</section>
+	);
+}
+
+/* ─────────────────────────────────────────────
+   Panel: Uchwały
+   ───────────────────────────────────────────── */
+
+const RESOLUTION_STATUS_LABEL = {
+	pending: "Oczekuje",
+	accepted: "Przyjęta",
+	rejected: "Odrzucona",
+	withdrawn: "Wycofana",
+	draft: "Robocza",
+	submitted: "Złożona",
+};
+
+const AMENDMENT_STATUS_LABEL = {
+	pending: "Oczekuje",
+	accepted: "Przyjęta",
+	rejected: "Odrzucona",
+	withdrawn: "Wycofana",
+};
+
+function formatDateTime(value) {
+	if (!value) return "—";
+	const date = new Date(value);
+	if (Number.isNaN(date.getTime())) return String(value);
+	return date.toLocaleString("pl-PL", {
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+		hour: "2-digit",
+		minute: "2-digit",
+	});
+}
+
+function getResolutionKey(res) {
+	return String(res?.slug ?? res?.id ?? "");
+}
+
+function getResolutionSessionId(res) {
+	return res?.sessionId ?? res?.session_id ?? res?.session?.id ?? null;
+}
+
+function isAmendmentWithdrawn(amendment) {
+	const status = String(amendment?.status ?? "").toLowerCase();
+	return (
+		status === "withdrawn" ||
+		status === "wycofana" ||
+		Boolean(amendment?.withdrawnAt ?? amendment?.withdrawn_at)
+	);
+}
+
+function parseAmendmentChanges(raw) {
+	if (Array.isArray(raw)) return raw;
+	if (!raw) return [];
+	if (typeof raw === "string") {
+		try {
+			const parsed = JSON.parse(raw);
+			return Array.isArray(parsed) ? parsed : [];
+		} catch {
+			return [];
+		}
+	}
+	return [];
+}
+
+function sortAmendmentsChronologically(list) {
+	return [...list].sort((a, b) => {
+		const timeA = a?.createdAt ?? a?.created_at ?? "";
+		const timeB = b?.createdAt ?? b?.created_at ?? "";
+		const parsedA = timeA ? new Date(timeA).getTime() : NaN;
+		const parsedB = timeB ? new Date(timeB).getTime() : NaN;
+
+		if (!Number.isNaN(parsedA) && !Number.isNaN(parsedB) && parsedA !== parsedB) {
+			return parsedA - parsedB;
+		}
+		if (String(timeA) !== String(timeB)) {
+			return String(timeA).localeCompare(String(timeB));
+		}
+		return Number(a?.id ?? 0) - Number(b?.id ?? 0);
+	});
+}
+
+function ResolutionsPanel() {
+	const [sessions, setSessions] = useState([]);
+	const [selectedSessionId, setSelectedSessionId] = useState("");
+	const [resolutions, setResolutions] = useState([]);
+	const [amendmentsByResKey, setAmendmentsByResKey] = useState({});
+	const [expandedResKeys, setExpandedResKeys] = useState(() => new Set());
+	const [expandedAmendmentIds, setExpandedAmendmentIds] = useState(() => new Set());
+	const [loadingSessions, setLoadingSessions] = useState(true);
+	const [loadingResolutions, setLoadingResolutions] = useState(false);
+	const [error, setError] = useState("");
+
+	useEffect(() => {
+		(async () => {
+			setLoadingSessions(true);
+			setError("");
+			try {
+				const data = await apiFetch("/coordination/sessions");
+				const list = Array.isArray(data) ? data : [];
+				setSessions(list);
+				if (list.length > 0) {
+					setSelectedSessionId(String(list[0].id));
+				}
+			} catch (e) {
+				setError(e.message);
+			} finally {
+				setLoadingSessions(false);
+			}
+		})();
+	}, []);
+
+	const fetchAmendmentsForResolution = async (resolution) => {
+		const candidates = [resolution?.slug, resolution?.id].filter(
+			(v) => v != null && String(v).trim() !== "",
+		);
+		for (const lookup of candidates) {
+			try {
+				const data = await apiFetch(
+					`/resolutions/${encodeURIComponent(lookup)}/amendments`,
+				);
+				const list = Array.isArray(data)
+					? data
+					: (data?.amendments ?? data?.items ?? []);
+				return sortAmendmentsChronologically(list);
+			} catch {
+				// próbujemy kolejny identyfikator
+			}
+		}
+		return [];
+	};
+
+	useEffect(() => {
+		if (!selectedSessionId) {
+			setResolutions([]);
+			setAmendmentsByResKey({});
+			return;
+		}
+
+		let cancelled = false;
+		(async () => {
+			setLoadingResolutions(true);
+			setError("");
+			setExpandedResKeys(new Set());
+			setExpandedAmendmentIds(new Set());
+			try {
+				let data;
+				try {
+					data = await apiFetch(
+						`/coordination/sessions/${selectedSessionId}/resolutions`,
+					);
+				} catch {
+					data = await apiFetch(
+						`/resolutions?sessionId=${encodeURIComponent(selectedSessionId)}`,
+					);
+				}
+
+				const rawList = Array.isArray(data)
+					? data
+					: (data?.resolutions ?? data?.items ?? []);
+
+				const filtered = rawList.filter((r) => {
+					const rSessionId = getResolutionSessionId(r);
+					if (rSessionId == null) return true;
+					return String(rSessionId) === String(selectedSessionId);
+				});
+
+				if (cancelled) return;
+				setResolutions(filtered);
+
+				const pairs = await Promise.all(
+					filtered.map(async (r) => {
+						const key = getResolutionKey(r);
+						if (Array.isArray(r.amendments) && r.amendments.length > 0) {
+							return [key, sortAmendmentsChronologically(r.amendments)];
+						}
+						const fetched = await fetchAmendmentsForResolution(r);
+						return [key, fetched];
+					}),
+				);
+
+				if (cancelled) return;
+				const nextMap = {};
+				for (const [k, list] of pairs) {
+					nextMap[k] = list;
+				}
+				setAmendmentsByResKey(nextMap);
+			} catch (e) {
+				if (!cancelled) {
+					setError(e.message);
+					setResolutions([]);
+				}
+			} finally {
+				if (!cancelled) setLoadingResolutions(false);
+			}
+		})();
+
+		return () => {
+			cancelled = true;
+		};
+	}, [selectedSessionId]);
+
+	const toggleResolutionExpand = (key) => {
+		setExpandedResKeys((prev) => {
+			const next = new Set(prev);
+			if (next.has(key)) next.delete(key);
+			else next.add(key);
+			return next;
+		});
+	};
+
+	const toggleAmendmentExpand = (itemKey) => {
+		setExpandedAmendmentIds((prev) => {
+			const next = new Set(prev);
+			if (next.has(itemKey)) next.delete(itemKey);
+			else next.add(itemKey);
+			return next;
+		});
+	};
+
+	const selectedSession = useMemo(
+		() =>
+			sessions.find((s) => String(s.id) === String(selectedSessionId)) ?? null,
+		[sessions, selectedSessionId],
+	);
+
+	return (
+		<section className={styles.panel}>
+			<div className={styles.fieldRow}>
+				<label className={styles.field}>
+					<span className={styles.label}>Posiedzenie</span>
+					<select
+						className={styles.select}
+						value={selectedSessionId}
+						disabled={loadingSessions}
+						onChange={(e) => setSelectedSessionId(e.target.value)}
+					>
+						<option value="">— wybierz posiedzenie —</option>
+						{sessions.map((s) => (
+							<option key={s.id} value={s.id}>
+								#{s.id} — {s.name} ({s.date ?? "brak daty"})
+							</option>
+						))}
+					</select>
+				</label>
+			</div>
+
+			{error && <div className={styles.error}>{error}</div>}
+
+			{loadingSessions || loadingResolutions ? (
+				<p className={styles.muted}>Ładowanie uchwał…</p>
+			) : !selectedSessionId ? (
+				<p className={styles.muted}>Wybierz posiedzenie, aby zobaczyć uchwały.</p>
+			) : resolutions.length === 0 ? (
+				<p className={styles.muted}>
+					Brak uchwał dla wybranego posiedzenia
+					{selectedSession ? ` (${selectedSession.name})` : ""}.
+				</p>
+			) : (
+				<div className={styles.resolutionsList}>
+					{resolutions.map((res) => {
+						const key = getResolutionKey(res);
+						const isExpanded = expandedResKeys.has(key);
+						const amendmentsList = amendmentsByResKey[key] ?? [];
+						const amendmentsCount = amendmentsList.length;
+						const withdrawnCount =
+							amendmentsList.filter(isAmendmentWithdrawn).length;
+						const signaturesCount =
+							res.signaturesCount ??
+							res.signatures_count ??
+							(Array.isArray(res.signedUsers)
+								? res.signedUsers.length
+								: (res.signatures ?? 0));
+						const authorName =
+							res.author?.name ??
+							res.authorName ??
+							res.author_name ??
+							(typeof res.author === "string" ? res.author : "—");
+						const createdAt =
+							res.createdAt ?? res.created_at ?? res.date ?? null;
+						const statusLabel =
+							RESOLUTION_STATUS_LABEL[res.status] ?? res.status ?? "—";
+
+						return (
+							<article key={key} className={styles.resolutionCard}>
+								<div className={styles.resolutionHead}>
+									<div className={styles.resolutionMain}>
+										<h3 className={styles.resolutionTitle}>
+											{res.title || `Uchwała #${res.id}`}
+										</h3>
+										<div className={styles.resolutionMeta}>
+											<span>
+												<strong>Dodał:</strong> {authorName}
+											</span>
+											<span>
+												<strong>Kiedy:</strong> {formatDateTime(createdAt)}
+											</span>
+											<span>
+												<strong>Podpisy:</strong> {signaturesCount}
+											</span>
+											<span>
+												<strong>Poprawki:</strong> {amendmentsCount}
+												{withdrawnCount > 0 ? ` (${withdrawnCount} wycof.)` : ""}
+											</span>
+											<span>
+												<strong>Status:</strong> {statusLabel}
+											</span>
+										</div>
+									</div>
+
+									<button
+										type="button"
+										className={styles.btnGhost}
+										onClick={() => toggleResolutionExpand(key)}
+									>
+										{isExpanded
+											? "Zwiń poprawki"
+											: `Poprawki (${amendmentsCount})`}
+									</button>
+								</div>
+
+								{isExpanded && (
+									<div className={styles.amendmentsBox}>
+										{amendmentsList.length === 0 ? (
+											<p className={styles.muted}>
+												Brak poprawek do tej uchwały.
+											</p>
+										) : (
+											<ul className={styles.amendmentsList}>
+												{amendmentsList.map((amendment, index) => {
+													const amendmentNumber = index + 1;
+													const itemKey = `${key}__${amendment.id ?? amendmentNumber}`;
+													const isOpen = expandedAmendmentIds.has(itemKey);
+													const withdrawn = isAmendmentWithdrawn(amendment);
+													const statusText = withdrawn
+														? "Wycofana"
+														: (AMENDMENT_STATUS_LABEL[amendment.status] ??
+															amendment.status ??
+															"—");
+													const amendAuthor =
+														amendment.author?.name ??
+														amendment.authorName ??
+														amendment.author_name ??
+														(typeof amendment.author === "string"
+															? amendment.author
+															: "—");
+													const amendDate =
+														amendment.createdAt ??
+														amendment.created_at ??
+														null;
+													const changes = parseAmendmentChanges(
+														amendment.changes,
+													);
+													const withdrawnReason =
+														amendment.withdrawnReason ??
+														amendment.withdrawn_reason ??
+														null;
+
+													return (
+														<li
+															key={itemKey}
+															className={`${styles.amendmentItem} ${withdrawn
+																	? styles.amendmentWithdrawn
+																	: styles.amendmentActive
+																}`}
+														>
+															<div className={styles.amendmentTop}>
+																<div className={styles.amendmentTopLeft}>
+																	<strong className={styles.amendmentLabel}>
+																		Poprawka {amendmentNumber}
+																	</strong>
+																	<span
+																		className={`${styles.amendmentBadge} ${withdrawn
+																				? styles.badgeWithdrawn
+																				: styles.badgeNormal
+																			}`}
+																	>
+																		{statusText}
+																	</span>
+																	<span className={styles.amendmentMetaText}>
+																		{amendAuthor}
+																		{amendment.club ? ` · ${amendment.club}` : ""}
+																		{amendDate
+																			? ` · ${formatDateTime(amendDate)}`
+																			: ""}
+																	</span>
+																</div>
+
+																<button
+																	type="button"
+																	className={styles.btnMini}
+																	onClick={() => toggleAmendmentExpand(itemKey)}
+																>
+																	{isOpen ? "Zwiń treść" : "Pokaż treść"}
+																</button>
+															</div>
+
+															{withdrawn && (
+																<div className={styles.withdrawnNotice}>
+																	Wycofana
+																	{withdrawnReason ? ` — ${withdrawnReason}` : ""}
+																</div>
+															)}
+
+															{isOpen && (
+																<div className={styles.amendmentDetails}>
+																	{changes.length > 0 ? (
+																		changes.map((ch, cIdx) => (
+																			<div
+																				key={cIdx}
+																				className={styles.beforeAfterGrid}
+																			>
+																				<div className={styles.boxBefore}>
+																					<div className={styles.boxLabel}>
+																						Przed
+																					</div>
+																					<div className={styles.boxText}>
+																						{ch?.before || "—"}
+																					</div>
+																				</div>
+																				<div className={styles.boxAfter}>
+																					<div className={styles.boxLabel}>
+																						Po
+																					</div>
+																					<div className={styles.boxText}>
+																						{ch?.after || "—"}
+																					</div>
+																				</div>
+																			</div>
+																		))
+																	) : (
+																		<p className={styles.amendmentSummary}>
+																			{amendment.content || "Brak treści poprawki."}
+																		</p>
+																	)}
+																</div>
+															)}
+														</li>
+													);
+												})}
+											</ul>
+										)}
+									</div>
+								)}
+							</article>
+						);
+					})}
+				</div>
 			)}
 		</section>
 	);
