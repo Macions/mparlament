@@ -184,7 +184,7 @@ export default function Votings() {
 				setUserId(data.id);
 				setIsAdmin(
 					data.role === "admin" ||
-					data.permissions?.includes("MANAGE_VOTINGS") === true,
+						data.permissions?.includes("MANAGE_VOTINGS") === true,
 				);
 			} catch {
 				setLoading(false);
@@ -399,8 +399,10 @@ export default function Votings() {
 					return startA - startB || idDiff;
 				case "title":
 					return (
-						String(a?.title ?? "").localeCompare(String(b?.title ?? ""), "pl") ||
-						idDiff
+						String(a?.title ?? "").localeCompare(
+							String(b?.title ?? ""),
+							"pl",
+						) || idDiff
 					);
 				case "newest":
 				default:
@@ -447,7 +449,10 @@ export default function Votings() {
 					<div className={styles.topbarSide}>
 						<p className={styles.subtitle}>{countLabel}</p>
 						{isAdmin && filter !== "archived" && (
-							<Link to="/glosowania/nowe" className={styles.btnPrimary}>
+							<Link
+								to="/glosowania/nowe"
+								className={`${styles.btn} ${styles.btnPrimary}`}
+							>
 								+ Nowe głosowanie
 							</Link>
 						)}
@@ -516,13 +521,16 @@ export default function Votings() {
 							{ key: "active", label: "Trwające" },
 							{ key: "upcoming", label: "Oczekujące" },
 							{ key: "finished", label: "Zakończone" },
-							...(isAdmin ? [{ key: "archived", label: "Zarchiwizowane" }] : []),
+							...(isAdmin
+								? [{ key: "archived", label: "Zarchiwizowane" }]
+								: []),
 						].map((t) => (
 							<button
 								key={t.key}
 								type="button"
-								className={`${styles.statusTab} ${filter === t.key ? styles.statusTabActive : ""
-									}`}
+								className={`${styles.statusTab} ${
+									filter === t.key ? styles.statusTabActive : ""
+								}`}
 								aria-pressed={filter === t.key}
 								onClick={() => setFilter(t.key)}
 							>
@@ -574,8 +582,9 @@ export default function Votings() {
 							return (
 								<li
 									key={vote.id}
-									className={`${styles.item} ${styles[`item--${status}`] ?? ""
-										}`}
+									className={`${styles.item} ${
+										styles[`item--${status}`] ?? ""
+									}`}
 								>
 									<div className={styles.itemMain}>
 										<div className={styles.itemMeta}>
@@ -746,7 +755,9 @@ export default function Votings() {
 
 						<div className={styles.fields}>
 							<label className={styles.field}>
-								<span className={styles.fieldLabel}>Czas trwania (godziny)</span>
+								<span className={styles.fieldLabel}>
+									Czas trwania (godziny)
+								</span>
 								<input
 									type="number"
 									min="0.5"

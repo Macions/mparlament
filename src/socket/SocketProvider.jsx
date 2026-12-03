@@ -1,13 +1,7 @@
-import React, {
-	createContext,
-	useContext,
-	useEffect,
-	useRef,
-	useState,
-} from "react";
-import io from "socket.io-client";
+import React, { createContext, useContext, useEffect, useState } from "react";
+import { io } from "socket.io-client";
 
-const SocketContext = createContext();
+const SocketContext = createContext(null);
 
 export const useSocket = () => {
 	const context = useContext(SocketContext);
@@ -18,70 +12,49 @@ export const useSocket = () => {
 };
 
 export const SocketProvider = ({ children }) => {
+	const [socket, setSocket] = useState(null);
 	const [isConnected, setIsConnected] = useState(false);
-	const socketRef = useRef(null);
 
 	useEffect(() => {
-		// console.log("SocketProvider useEffect START");
 		const token = localStorage.getItem("token");
 		if (!token) {
-			// console.log("SocketProvider: brak tokenu, nie łączę");
+			setSocket(null);
+			setIsConnected(false);
 			return;
 		}
 
-		// console.log("SocketProvider: tworzę socket z tokenem");
-		const socketUrl = import.meta.env.DEV
-			? window.location.origin
-			: window.location.origin;
-
-		const socketPath = import.meta.env.DEV
-			? (import.meta.env.VITE_SOCKET_URL ?? "/socket.io")
-			: (import.meta.env.VITE_SOCKET_URL ?? "/socket.io");
-
-		const socket = io(socketUrl, {
-			path: socketPath,
+		const newSocket = io(window.location.origin, {
+			path: "/socket.io",
 			auth: { token },
 			transports: ["websocket", "polling"],
 			reconnection: true,
 			reconnectionDelay: 1000,
 			reconnectionAttempts: 10,
 		});
-		socketRef.current = socket;
 
-		socket.on("connect", () => {
-			// console.log("Socket.IO połączony:", socket.id);
-			setIsConnected(true);
-		});
+		setSocket(newSocket);
 
-		socket.on("disconnect", (reason) => {
-			// console.log("Socket.IO rozłączony:", reason);
-			setIsConnected(false);
-		});
+		const handleConnect = () => setIsConnected(true);
+		const handleDisconnect = () => setIsConnected(false);
+		const handleConnectError = () => setIsConnected(false);
 
-		socket.on("connect_error", (err) => {
-			// console.error("Socket.IO connect_error FULL:", {
-			// 	message: err.message,
-			// 	type: err.type,
-			// 	description: err.description,
-			// 	context: err.context,
-			// 	data: err.data,
-			// });
-			setIsConnected(false);
-		});
+		newSocket.on("connect", handleConnect);
+		newSocket.on("disconnect", handleDisconnect);
+		newSocket.on("connect_error", handleConnectError);
 
 		return () => {
-			// console.log("SocketProvider useEffect CLEANUP");
-			socket.disconnect();
-			socketRef.current = null;
+			newSocket.off("connect", handleConnect);
+			newSocket.off("disconnect", handleDisconnect);
+			newSocket.off("connect_error", handleConnectError);
+			newSocket.disconnect();
+			setSocket(null);
+			setIsConnected(false);
 		};
 	}, []);
 
-	const value = {
-		socket: socketRef.current,
-		isConnected,
-	};
-
 	return (
-		<SocketContext.Provider value={value}>{children}</SocketContext.Provider>
+		<SocketContext.Provider value={{ socket, isConnected }}>
+			{children}
+		</SocketContext.Provider>
 	);
 };

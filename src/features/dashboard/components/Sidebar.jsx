@@ -6,7 +6,7 @@ import {
 	FileText,
 	FilePlus2,
 	Users,
-	ShieldCheck,
+	Gavel,
 	ClipboardCheck,
 	LayoutDashboard,
 	Settings2,
@@ -27,19 +27,24 @@ export default function Sidebar({ mobileOpen = false, onClose }) {
 		user?.role === "marshal" ||
 		user?.permissions?.some?.((p) => p?.startsWith("MANAGE_"));
 
+	const showNewResolution = false; // zmień na true, aby pokazać "Nowa uchwała"
+
 	const links = [
 		{ to: "/glosowania", label: "Głosowania", icon: Vote },
 		{ to: "/uchwaly", label: "Uchwały", icon: FileText },
-		{ to: "/zloz-uchwale", label: "Nowa uchwała", icon: FilePlus2 },
+		...(showNewResolution
+			? [{ to: "/zloz-uchwale", label: "Nowa uchwała", icon: FilePlus2 }]
+			: []),
 		{ to: "/parlamentarzysci", label: "Parlamentarzyści", icon: Users },
+		{ to: "/posiedzenie", label: "Posiedzenie", icon: Gavel },
 		...(isAdmin
 			? [
-				{
-					to: "/frekwencja",
-					label: "Frekwencja",
-					icon: ClipboardCheck,
-				},
-			]
+					{
+						to: "/frekwencja",
+						label: "Frekwencja",
+						icon: ClipboardCheck,
+					},
+				]
 			: []),
 		{
 			to: "/koordynacja",

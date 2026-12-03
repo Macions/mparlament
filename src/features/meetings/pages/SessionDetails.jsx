@@ -1,21 +1,21 @@
-import { useEffect, useState, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import styles from "./SessionDetails.module.css";
 import BackButton from "../../../components/PageBack";
-import { useNavigate } from "react-router-dom";
 import { useSocket } from "../../../socket/SocketProvider";
 import {
 	Check,
-	Circle,
-	Minus,
 	ArrowUp,
 	ArrowDown,
 	X,
 	Pencil,
-	RotateCcw,
 	Trash2,
 	ChevronLeft,
 	ChevronRight,
+	Minus,
+	Search,
 } from "lucide-react";
+
+const PAGE_SIZE = 15;
 
 const getCurrentTime = () => {
 	const now = new Date();
@@ -36,23 +36,61 @@ const parseTimeToMinutes = (timeStr) => {
 	return hours * 60 + minutes;
 };
 
+function pluralize(n, one, few, many) {
+	if (n === 1) return one;
+	const mod10 = n % 10;
+	const mod100 = n % 100;
+	if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return few;
+	return many;
+}
+
+const SPEAKER_STATUS_META = {
+	active: { label: "Mówi", tone: "warn", itemMod: "active" },
+	done: { label: "Wystąpił", tone: "ok", itemMod: "finished" },
+	waiting: { label: "Oczekuje", tone: "neutral", itemMod: "upcoming" },
+};
+
+const SCHEDULE_STATUS_META = {
+	active: { label: "Aktywny", tone: "warn", itemMod: "active" },
+	done: { label: "Zrealizowany", tone: "ok", itemMod: "finished" },
+	waiting: { label: "Oczekuje", tone: "neutral", itemMod: "upcoming" },
+	crossed: { label: "Wykreślony", tone: "bad", itemMod: "archived" },
+	disabled: { label: "Wyłączony", tone: "neutral", itemMod: "archived" },
+};
+
+function StatusPill({ label, tone = "neutral" }) {
+	return (
+		<span className={`${styles.pill} ${styles[`pill--${tone}`]}`}>{label}</span>
+	);
+}
+
 export default function SessionDetails() {
 	const { socket, isConnected } = useSocket();
-	const navigate = useNavigate();
 	const [session, setSession] = useState(null);
-	const [status, setStatus] = useState("");
 	const [displayPoint, setDisplayPoint] = useState(null);
 	const [schedule, setSchedule] = useState([]);
 	const [title, setTitle] = useState("");
+	const [date, setDate] = useState("");
 
 	const [plannedSpeakers, setPlannedSpeakers] = useState([]);
 	const [currentSpeakerIndex, setCurrentSpeakerIndex] = useState(-1);
-	const [date, setDate] = useState("");
 	const [speakers, setSpeakers] = useState([]);
 	const [parliamentarians, setParliamentarians] = useState([]);
 	const [loading, setLoading] = useState(true);
-	const [error, setError] = useState(null);
+	const [error, setError] = useState("");
+	const [notice, setNotice] = useState("");
 	const [displaySpeaker, setDisplaySpeaker] = useState(null);
+
+	// Główna zakładka widoku: "overview" | "speakers" | "schedule"
+	const [sectionTab, setSectionTab] = useState("overview");
+	const [speakerStatusFilter, setSpeakerStatusFilter] = useState("all");
+	const [speakerSearch, setSpeakerSearch] = useState("");
+	const [scheduleFilter, setScheduleFilter] = useState("all");
+	const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+
+	// Szybkie dodawanie punktu harmonogramu
+	const [newPointTime, setNewPointTime] = useState("");
+	const [newPointTitle, setNewPointTitle] = useState("");
 
 	const [sessionMode, setSessionMode] = useState("normal");
 	const [scheduleBackup, setScheduleBackup] = useState(null);
@@ -63,85 +101,259 @@ export default function SessionDetails() {
 	const [newSpeakerClub, setNewSpeakerClub] = useState("");
 	const [newSpeakerRole, setNewSpeakerRole] = useState("Parlamentarzysta");
 	const [breakEndTime, setBreakEndTime] = useState("");
-	const [breakStartTime, setBreakStartTime] = useState("");
-	const [userRole, setUserRole] = useState(null);
 	const [isAuthorized, setIsAuthorized] = useState(false);
 	const [speakerChanging, setSpeakerChanging] = useState(false);
 	const [pointChanging, setPointChanging] = useState(false);
 	const [isPointDisabled, setIsPointDisabled] = useState(false);
-	const [customSpeakers, setCustomSpeakers] = useState({});
+	const [customSpeakers] = useState({});
 	const [zoContent, setZoContent] = useState("Sprawdzanie obecności");
 	const [isEditingZO, setIsEditingZO] = useState(false);
 	const [adminMode, setAdminMode] = useState(false);
-	const token = localStorage.getItem("token");
 
 	const saveTimer = useRef(null);
 	const isLocalUpdate = useRef(false);
+	const resetLocalUpdateTimer = useRef(null);
+	const blurTimer = useRef(null);
 
-	const updateSessionDebounced = (data) => {
-		if (saveTimer.current) clearTimeout(saveTimer.current);
-		saveTimer.current = setTimeout(() => {
-			updateSession(data);
-		}, 800);
+	useEffect(() => {
+		setVisibleLimit(PAGE_SIZE);
+	}, [speakerSearch, speakerStatusFilter, sectionTab]);
+
+	const getAuthHeaders = useCallback((includeJson = false) => {
+		const currentToken = localStorage.getItem("token");
+		const headers = {};
+		if (currentToken) headers.Authorization = `Bearer ${currentToken}`;
+		if (includeJson) headers["Content-Type"] = "application/json";
+		return headers;
+	}, []);
+
+	const applySessionData = (sessionData) => {
+		setDisplaySpeaker(sessionData.currentSpeaker ?? null);
+		setDisplayPoint(sessionData.currentPoint ?? null);
+		setSchedule(sessionData.schedule ?? []);
+		setTitle(sessionData.title ?? "");
+		setDate(sessionData.date ?? "");
+		if (sessionData.zoContent) setZoContent(sessionData.zoContent);
+		if (sessionData.sessionMode) setSessionMode(sessionData.sessionMode);
+		if (
+			Array.isArray(sessionData.speakers) &&
+			sessionData.speakers.length > 0
+		) {
+			setPlannedSpeakers(sessionData.speakers);
+		}
 	};
 
-	/* ─── Socket: ZO content ─── */
+	const updateSession = useCallback(
+		async (updatedData) => {
+			isLocalUpdate.current = true;
+			if (resetLocalUpdateTimer.current) {
+				clearTimeout(resetLocalUpdateTimer.current);
+			}
+
+			// Optymistyczna aktualizacja lokalnego obiektu sesji
+			setSession((prev) => ({ ...(prev || {}), ...updatedData }));
+
+			const sessionId = session?.id || session?._id;
+			const endpoints = [
+				sessionId ? `/api/sessions/${sessionId}` : null,
+				"/api/sessions/current",
+				"/api/session/current",
+			].filter(Boolean);
+
+			try {
+				let lastStatus = null;
+				for (const url of endpoints) {
+					const response = await fetch(url, {
+						method: "PUT",
+						headers: getAuthHeaders(true),
+						body: JSON.stringify(updatedData),
+					});
+
+					if (response.ok) {
+						const data = await response.json();
+						setSession((prev) => ({ ...(prev || {}), ...data }));
+						setError("");
+						return;
+					}
+
+					lastStatus = response.status;
+					if (response.status !== 404) {
+						throw new Error(`Błąd zapisu sesji (${response.status})`);
+					}
+				}
+
+				// Jeśli endpoint PUT zwraca 404, nie straszymy błędem, gdy mamy socket
+				if (lastStatus === 404 && socket && isConnected) {
+					socket.emit("sessionUpdated", updatedData);
+				}
+			} catch (err) {
+				setError(err.message);
+			} finally {
+				resetLocalUpdateTimer.current = setTimeout(() => {
+					isLocalUpdate.current = false;
+				}, 0);
+			}
+		},
+		[getAuthHeaders, session, socket, isConnected],
+	);
+
+	const updateSessionDebounced = useCallback(
+		(data) => {
+			if (saveTimer.current) clearTimeout(saveTimer.current);
+			saveTimer.current = setTimeout(() => {
+				updateSession(data);
+			}, 800);
+		},
+		[updateSession],
+	);
+
+	useEffect(() => {
+		return () => {
+			if (saveTimer.current) clearTimeout(saveTimer.current);
+			if (resetLocalUpdateTimer.current) {
+				clearTimeout(resetLocalUpdateTimer.current);
+			}
+			if (blurTimer.current) clearTimeout(blurTimer.current);
+		};
+	}, []);
+
+	const syncDisplayPointWithSchedule = useCallback(
+		(nextSchedule, currentPoint) => {
+			if (sessionMode !== "normal" || !currentPoint) return false;
+			const activeIndex = nextSchedule.findIndex(
+				(item) => item.status === "active",
+			);
+			if (activeIndex === -1) return false;
+			const activeItem = nextSchedule[activeIndex];
+			const newPoint = {
+				number: String(activeIndex + 1),
+				title: activeItem.title,
+				type: currentPoint.type,
+			};
+			if (
+				newPoint.number === currentPoint.number &&
+				newPoint.title === currentPoint.title &&
+				newPoint.type === currentPoint.type
+			) {
+				return false;
+			}
+			setPointChanging(true);
+			setDisplayPoint(newPoint);
+			setTimeout(() => setPointChanging(false), 400);
+			return true;
+		},
+		[sessionMode],
+	);
+
+	useEffect(() => {
+		if (!socket) return;
+		const handleZOUpdate = (newZoContent) => {
+			setZoContent(newZoContent);
+			if (sessionMode === "zo") {
+				setDisplayPoint((prev) =>
+					prev ? { ...prev, type: newZoContent } : prev,
+				);
+			}
+		};
+		socket.on("zoContentUpdated", handleZOUpdate);
+		return () => socket.off("zoContentUpdated", handleZOUpdate);
+	}, [socket, sessionMode]);
+
 	useEffect(() => {
 		if (!socket) return;
 
-		const handleZOUpdate = (newZoContent) => {
-			setZoContent(newZoContent);
-			if (sessionMode === "zo" && displayPoint) {
-				setDisplayPoint((prev) => ({ ...prev, type: newZoContent }));
-			}
+		const handleScheduleUpdate = (newSchedule) => {
+			setPointChanging(true);
+			setTimeout(() => {
+				setSchedule(newSchedule);
+				const pointChanged = syncDisplayPointWithSchedule(
+					newSchedule,
+					displayPoint,
+				);
+				if (!pointChanged) setPointChanging(false);
+			}, 200);
 		};
 
-		socket.on("zoContentUpdated", handleZOUpdate);
+		const handleSpeakerUpdate = (newSpeaker) => {
+			setSpeakerChanging(true);
+			setTimeout(() => {
+				setDisplaySpeaker(newSpeaker);
+				setSpeakerChanging(false);
+			}, 200);
+		};
+
+		const handleSpeakersUpdate = (newSpeakers) => {
+			setPlannedSpeakers(newSpeakers);
+		};
+
+		const handleSessionModeUpdate = (newMode) => {
+			setSessionMode(newMode);
+			if (newMode === "break") setDisplaySpeaker(null);
+		};
+
+		socket.on("sessionModeUpdated", handleSessionModeUpdate);
+		socket.on("scheduleUpdated", handleScheduleUpdate);
+		socket.on("speakerUpdated", handleSpeakerUpdate);
+		socket.on("speakersUpdated", handleSpeakersUpdate);
+
 		return () => {
-			socket.off("zoContentUpdated", handleZOUpdate);
+			socket.off("scheduleUpdated", handleScheduleUpdate);
+			socket.off("speakerUpdated", handleSpeakerUpdate);
+			socket.off("speakersUpdated", handleSpeakersUpdate);
+			socket.off("sessionModeUpdated", handleSessionModeUpdate);
 		};
-	}, [socket, sessionMode, displayPoint]);
+	}, [socket, displayPoint, syncDisplayPointWithSchedule]);
 
-	/* ─── Handlery harmonogramu ─── */
 	const toggleCrossItem = (index) => {
-		const newSchedule = [...schedule];
-		if (newSchedule[index].status === "crossed") {
-			newSchedule[index].status = "waiting";
-		} else {
-			newSchedule[index].status = "crossed";
-		}
+		const newSchedule = schedule.map((item, i) =>
+			i === index
+				? { ...item, status: item.status === "crossed" ? "waiting" : "crossed" }
+				: item,
+		);
 		setSchedule(newSchedule);
+		syncDisplayPointWithSchedule(newSchedule, displayPoint);
 		updateSession({ schedule: newSchedule });
 	};
 
 	const disableCurrentPoint = () => {
 		if (sessionMode === "break" || sessionMode === "zo") return;
-
 		if (!scheduleBackup) {
 			setScheduleBackup([...schedule]);
 			setActiveIndexBackup(
 				schedule.findIndex((item) => item.status === "active"),
 			);
 		}
-
-		const newSchedule = schedule.map((item) => {
-			if (item.status === "active") {
-				return { ...item, status: "disabled" };
-			}
-			return item;
-		});
+		const newSchedule = schedule.map((item) =>
+			item.status === "active" ? { ...item, status: "disabled" } : item,
+		);
 		setSchedule(newSchedule);
 		updateSession({ schedule: newSchedule });
-
 		setDisplayPoint(null);
 		setIsPointDisabled(true);
 		setPointChanging(true);
 		setTimeout(() => setPointChanging(false), 400);
+		setNotice("Wyłączono wyświetlanie aktualnego punktu.");
 	};
 
-	const getSpeakerData = (name, customSpeakers) => {
-		if (customSpeakers && customSpeakers[name]) {
-			return customSpeakers[name];
+	const restoreCurrentPoint = () => {
+		if (!scheduleBackup) return;
+		const restoredSchedule = scheduleBackup.map((item, index) =>
+			index === activeIndexBackup ? { ...item, status: "active" } : item,
+		);
+		setSchedule(restoredSchedule);
+		updateSession({ schedule: restoredSchedule });
+		setScheduleBackup(null);
+		setActiveIndexBackup(null);
+		setIsPointDisabled(false);
+		if (session) setDisplayPoint(session.currentPoint);
+		setPointChanging(true);
+		setTimeout(() => setPointChanging(false), 400);
+		setNotice("Przywrócono wyświetlanie aktualnego punktu.");
+	};
+
+	const getSpeakerData = (name, speakerOverrides) => {
+		if (speakerOverrides && speakerOverrides[name]) {
+			return speakerOverrides[name];
 		}
 		const found = parliamentarians.find(
 			(p) => `${p.firstName} ${p.lastName}`.trim() === name,
@@ -158,77 +370,44 @@ export default function SessionDetails() {
 		return { club: "", role: "Parlamentarzysta" };
 	};
 
-	const restoreCurrentPoint = () => {
-		if (!scheduleBackup) return;
-
-		const restoredSchedule = scheduleBackup.map((item, index) => {
-			if (index === activeIndexBackup) {
-				return { ...item, status: "active" };
-			}
-			return item;
-		});
-
-		setSchedule(restoredSchedule);
-		updateSession({ schedule: restoredSchedule });
-		setScheduleBackup(null);
-		setActiveIndexBackup(null);
-		setIsPointDisabled(false);
-
-		if (session) {
-			setDisplayPoint(session.currentPoint);
-		}
-		setPointChanging(true);
-		setTimeout(() => setPointChanging(false), 400);
-	};
-
 	const goToPreviousSpeaker = () => {
 		if (currentSpeakerIndex <= 0) return;
 		const prevIndex = currentSpeakerIndex - 1;
 		const prevSpeaker = plannedSpeakers[prevIndex];
-		if (prevSpeaker) {
-			const updated = plannedSpeakers.map((s, i) => {
-				if (i === currentSpeakerIndex && s.status === "active") {
-					return { ...s, status: "waiting" };
-				}
-				if (i === prevIndex) {
-					return { ...s, status: "active" };
-				}
-				return s;
-			});
-			setPlannedSpeakers(updated);
-
-			setDisplaySpeaker(prevSpeaker);
-			setCurrentSpeakerIndex(prevIndex);
-			setSpeakerChanging(true);
-			setTimeout(() => setSpeakerChanging(false), 400);
-
-			updateSession({ currentSpeaker: prevSpeaker, speakers: updated });
-		}
+		if (!prevSpeaker) return;
+		const updated = plannedSpeakers.map((s, i) => {
+			if (i === currentSpeakerIndex && s.status === "active") {
+				return { ...s, status: "waiting" };
+			}
+			if (i === prevIndex) return { ...s, status: "active" };
+			return s;
+		});
+		setPlannedSpeakers(updated);
+		setDisplaySpeaker(prevSpeaker);
+		setCurrentSpeakerIndex(prevIndex);
+		setSpeakerChanging(true);
+		setTimeout(() => setSpeakerChanging(false), 400);
+		updateSession({ currentSpeaker: prevSpeaker, speakers: updated });
 	};
 
 	const goToNextSpeaker = () => {
 		if (currentSpeakerIndex >= plannedSpeakers.length - 1) return;
 		const nextIndex = currentSpeakerIndex + 1;
 		const nextSpeaker = plannedSpeakers[nextIndex];
-		if (nextSpeaker) {
-			const updated = plannedSpeakers.map((s, i) => {
-				if (i === currentSpeakerIndex && s.status === "active") {
-					return { ...s, status: "done" };
-				}
-				if (i === nextIndex) {
-					return { ...s, status: "active" };
-				}
-				return s;
-			});
-			setPlannedSpeakers(updated);
-
-			setDisplaySpeaker(nextSpeaker);
-			setCurrentSpeakerIndex(nextIndex);
-			setSpeakerChanging(true);
-			setTimeout(() => setSpeakerChanging(false), 400);
-
-			updateSession({ currentSpeaker: nextSpeaker, speakers: updated });
-		}
+		if (!nextSpeaker) return;
+		const updated = plannedSpeakers.map((s, i) => {
+			if (i === currentSpeakerIndex && s.status === "active") {
+				return { ...s, status: "done" };
+			}
+			if (i === nextIndex) return { ...s, status: "active" };
+			return s;
+		});
+		setPlannedSpeakers(updated);
+		setDisplaySpeaker(nextSpeaker);
+		setCurrentSpeakerIndex(nextIndex);
+		setSpeakerChanging(true);
+		setTimeout(() => setSpeakerChanging(false), 400);
+		updateSession({ currentSpeaker: nextSpeaker, speakers: updated });
 	};
 
 	const allSpeakers = useMemo(() => {
@@ -249,30 +428,13 @@ export default function SessionDetails() {
 		return { ...map, ...customSpeakers };
 	}, [parliamentarians, customSpeakers]);
 
-	useEffect(() => {
-		if (speakers.length > 0 && plannedSpeakers.length === 0) {
-			const history = speakers.map((s, index) => ({
-				name: s.name,
-				club: s.club || "",
-				role: s.role || "Parlamentarzysta",
-				time: getCurrentTime(),
-				status: index === 0 ? "active" : "waiting",
-			}));
-			setPlannedSpeakers(history);
-			setCurrentSpeakerIndex(0);
-			setDisplaySpeaker(history[0]);
-		}
-	}, [speakers]);
-
 	const markSpeakerDone = (index) => {
-		const updated = [...plannedSpeakers];
-		updated[index].status = "done";
+		const updated = plannedSpeakers.map((s, i) =>
+			i === index ? { ...s, status: "done" } : s,
+		);
 		setPlannedSpeakers(updated);
 		const nextActive = updated.find((s) => s.status === "active");
-		updateSession({
-			currentSpeaker: nextActive || null,
-			speakers: updated,
-		});
+		updateSession({ currentSpeaker: nextActive || null, speakers: updated });
 	};
 
 	const markSpeakerActive = (index) => {
@@ -292,44 +454,41 @@ export default function SessionDetails() {
 
 	const removeSpeaker = (index) => {
 		if (
-			window.confirm(`Czy na pewno usunąć mówcę ${plannedSpeakers[index].name}?`)
+			!window.confirm(
+				`Czy na pewno usunąć mówcę ${plannedSpeakers[index].name}?`,
+			)
 		) {
-			const updated = plannedSpeakers.filter((_, i) => i !== index);
-			setPlannedSpeakers(updated);
-			if (currentSpeakerIndex >= updated.length) {
-				setCurrentSpeakerIndex(updated.length - 1);
-			}
-			const nextActive = updated.find((s) => s.status === "active");
-			updateSession({
-				currentSpeaker: nextActive || null,
-				speakers: updated,
-			});
+			return;
 		}
+		const updated = plannedSpeakers.filter((_, i) => i !== index);
+		setPlannedSpeakers(updated);
+		if (currentSpeakerIndex >= updated.length) {
+			setCurrentSpeakerIndex(updated.length - 1);
+		}
+		const nextActive = updated.find((s) => s.status === "active");
+		updateSession({ currentSpeaker: nextActive || null, speakers: updated });
 	};
 
 	const editSpeaker = (index, field, value) => {
-		const updated = [...plannedSpeakers];
-		updated[index][field] = value;
+		const updated = plannedSpeakers.map((s, i) =>
+			i === index ? { ...s, [field]: value } : s,
+		);
 		setPlannedSpeakers(updated);
 
-		const speakerName = updated[index].name;
+		const speakerName = updated[index]?.name;
 		const speakerIndex = speakers.findIndex((s) => s.name === speakerName);
 
 		if (speakerIndex !== -1) {
-			const updatedSpeakers = [...speakers];
-			updatedSpeakers[speakerIndex] = {
-				...updatedSpeakers[speakerIndex],
-				[field]: value,
-			};
+			const updatedSpeaker = { ...speakers[speakerIndex], [field]: value };
+			const updatedSpeakers = speakers.map((s, i) =>
+				i === speakerIndex ? updatedSpeaker : s,
+			);
 			setSpeakers(updatedSpeakers);
 
 			fetch("/api/speakers", {
 				method: "PUT",
-				headers: {
-					"Content-Type": "application/json",
-					Authorization: `Bearer ${token}`,
-				},
-				body: JSON.stringify(updatedSpeakers[speakerIndex]),
+				headers: getAuthHeaders(true),
+				body: JSON.stringify(updatedSpeaker),
 			}).catch((err) => console.error("Błąd aktualizacji mówcy:", err));
 
 			if (displaySpeaker?.name === speakerName) {
@@ -341,18 +500,15 @@ export default function SessionDetails() {
 		}
 	};
 
-	/* ─── Fetch user ─── */
 	useEffect(() => {
 		async function fetchUser() {
 			try {
 				const response = await fetch("/api/auth/me", {
-					headers: { Authorization: `Bearer ${token}` },
+					headers: getAuthHeaders(),
 				});
 				if (response.ok) {
 					const user = await response.json();
-					setUserRole(user.role);
-					const authorized =
-						user.role === "admin" || user.role === "marshal";
+					const authorized = user.role === "admin" || user.role === "marshal";
 					setIsAuthorized(authorized);
 					setAdminMode(authorized);
 				}
@@ -361,79 +517,86 @@ export default function SessionDetails() {
 			}
 		}
 		fetchUser();
-	}, [token]);
+	}, [getAuthHeaders]);
 
-	/* ─── Zastosuj sesję do stanu ─── */
 	useEffect(() => {
-		if (session && !isLocalUpdate.current) {
-			setDisplaySpeaker(session.currentSpeaker ?? null);
-			setDisplayPoint(session.currentPoint ?? null);
-			setSchedule(session.schedule ?? []);
-			setStatus(session.status ?? "");
-			setTitle(session.title ?? "");
-			setDate(session.date ?? "");
-
-			if (session.zoContent) setZoContent(session.zoContent);
-			if (session.sessionMode) setSessionMode(session.sessionMode);
-			if (Array.isArray(session.speakers) && session.speakers.length > 0) {
-				setPlannedSpeakers(session.speakers);
-			}
-		}
-	}, [session]);
-
-	/* ─── Synchronizuj displayPoint z aktywnym punktem harmonogramu ─── */
-	useEffect(() => {
-		if (sessionMode !== "normal" || !displayPoint) return;
+		if (sessionMode !== "normal") return;
 		const activeIndex = schedule.findIndex((item) => item.status === "active");
-		if (activeIndex !== -1) {
-			const activeItem = schedule[activeIndex];
+		if (activeIndex === -1) return;
+		const activeItem = schedule[activeIndex];
+
+		setDisplayPoint((prev) => {
+			if (!prev) return prev;
 			const newPoint = {
 				number: String(activeIndex + 1),
 				title: activeItem.title,
-				type: displayPoint.type,
+				type: prev.type,
 			};
 			if (
-				newPoint.number !== displayPoint.number ||
-				newPoint.title !== displayPoint.title ||
-				newPoint.type !== displayPoint.type
+				newPoint.number !== prev.number ||
+				newPoint.title !== prev.title ||
+				newPoint.type !== prev.type
 			) {
-				setDisplayPoint(newPoint);
 				setPointChanging(true);
 				setTimeout(() => setPointChanging(false), 400);
+				return newPoint;
 			}
-		}
-	}, [schedule, displayPoint, sessionMode]);
+			return prev;
+		});
+	}, [schedule, sessionMode]);
 
 	useEffect(() => {
 		window.scrollTo({ top: 0, behavior: "instant" });
 	}, []);
 
-	/* ─── Fetch session data ─── */
 	useEffect(() => {
 		async function fetchSessionData() {
 			try {
 				setLoading(true);
+				setError("");
 
-				const sessionRes = await fetch("/api/session/current", {
-					headers: { Authorization: `Bearer ${token}` },
+				const sessionRes = await fetch("/api/sessions/current", {
+					headers: getAuthHeaders(),
 				});
 				if (!sessionRes.ok) throw new Error("Nie udało się pobrać sesji");
 				const sessionData = await sessionRes.json();
+
 				setSession(sessionData);
+				applySessionData(sessionData);
 
 				const speakersRes = await fetch("/api/speakers", {
-					headers: { Authorization: `Bearer ${token}` },
+					headers: getAuthHeaders(),
 				});
 				if (!speakersRes.ok) throw new Error("Nie udało się pobrać mówców");
 				const speakersData = await speakersRes.json();
-				setSpeakers(speakersData);
+				setSpeakers(Array.isArray(speakersData) ? speakersData : []);
 
 				const parlRes = await fetch("/api/parliamentarians", {
-					headers: { Authorization: `Bearer ${token}` },
+					headers: getAuthHeaders(),
 				});
-				if (!parlRes.ok)
+				if (!parlRes.ok) {
 					throw new Error("Nie udało się pobrać parlamentarzystów");
+				}
 				const parlData = await parlRes.json();
+
+				if (
+					(!Array.isArray(sessionData.speakers) ||
+						sessionData.speakers.length === 0) &&
+					Array.isArray(speakersData) &&
+					speakersData.length > 0
+				) {
+					const history = speakersData.map((s, index) => ({
+						name: s.name,
+						club: s.club || "",
+						role: s.role || "Parlamentarzysta",
+						time: getCurrentTime(),
+						status: index === 0 ? "active" : "waiting",
+					}));
+					setPlannedSpeakers(history);
+					setCurrentSpeakerIndex(0);
+					setDisplaySpeaker(history[0]);
+				}
+
 				setParliamentarians([
 					...(parlData.parliamentarians || []),
 					...(parlData.unaffiliated || []),
@@ -445,38 +608,13 @@ export default function SessionDetails() {
 			}
 		}
 		fetchSessionData();
-	}, [token]);
+	}, [getAuthHeaders]);
 
-	const updateSession = async (updatedData) => {
-		isLocalUpdate.current = true;
-		try {
-			const response = await fetch("/api/session/current", {
-				method: "PUT",
-				headers: {
-					"Content-Type": "application/json",
-					Authorization: `Bearer ${token}`,
-				},
-				body: JSON.stringify(updatedData),
-			});
-			if (!response.ok) throw new Error("Nie udało się zaktualizować sesji");
-			const data = await response.json();
-			setSession((prev) => ({ ...prev, ...data }));
-		} catch (err) {
-			setError(err.message);
-		} finally {
-			setTimeout(() => {
-				isLocalUpdate.current = false;
-			}, 0);
-		}
-	};
 	const addSpeaker = async (speakerData) => {
 		try {
 			const response = await fetch("/api/speakers", {
 				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					Authorization: `Bearer ${token}`,
-				},
+				headers: getAuthHeaders(true),
 				body: JSON.stringify(speakerData),
 			});
 			if (!response.ok) throw new Error("Nie udało się dodać mówcy");
@@ -490,7 +628,6 @@ export default function SessionDetails() {
 	const selectSpeaker = async (name) => {
 		const trimmed = name.trim();
 		if (!trimmed) return;
-
 		if (sessionMode === "break") cancelBreak();
 		if (sessionMode === "zo") cancelZO();
 
@@ -503,16 +640,12 @@ export default function SessionDetails() {
 			status: "active",
 		};
 
-		// 1) Dodaj do rejestru mówców, jeśli go tam nie ma
 		const alreadyInRegistry = speakers.some((s) => s.name === trimmed);
 		if (!alreadyInRegistry) {
 			try {
 				const response = await fetch("/api/speakers", {
 					method: "POST",
-					headers: {
-						"Content-Type": "application/json",
-						Authorization: `Bearer ${token}`,
-					},
+					headers: getAuthHeaders(true),
 					body: JSON.stringify({
 						name: trimmed,
 						club: newSpeaker.club,
@@ -528,13 +661,9 @@ export default function SessionDetails() {
 			}
 		}
 
-		// 2) Dodaj do kolejki plannedSpeakers
-		const updated = plannedSpeakers.map((s) => {
-			if (s.status === "active") {
-				return { ...s, status: "done" };
-			}
-			return s;
-		});
+		const updated = plannedSpeakers.map((s) =>
+			s.status === "active" ? { ...s, status: "done" } : s,
+		);
 		const newPlannedSpeakers = [...updated, newSpeaker];
 		setPlannedSpeakers(newPlannedSpeakers);
 		setCurrentSpeakerIndex(plannedSpeakers.length);
@@ -544,6 +673,7 @@ export default function SessionDetails() {
 		setSessionMode("normal");
 		setDraftSpeakerName("");
 		setShowSuggestions(false);
+		setNotice(`Wybrano mówcę: ${trimmed}.`);
 
 		updateSession({
 			currentSpeaker: newSpeaker,
@@ -556,18 +686,16 @@ export default function SessionDetails() {
 		const name = newSpeakerName.trim();
 		if (!name) return;
 		if (allSpeakers[name]) {
-			alert("Taki mówca już istnieje!");
+			window.alert("Taki mówca już istnieje!");
 			return;
 		}
-
 		const speakerData = {
-			name: name,
+			name,
 			club: newSpeakerClub.trim() || "",
 			role: newSpeakerRole.trim() || "Parlamentarzysta",
 		};
 		await addSpeaker(speakerData);
 		await selectSpeaker(name);
-
 		setNewSpeakerName("");
 		setNewSpeakerClub("");
 		setNewSpeakerRole("Parlamentarzysta");
@@ -575,13 +703,11 @@ export default function SessionDetails() {
 
 	const startBreak = () => {
 		if (sessionMode === "break") return;
-
 		const activeIdx = schedule.findIndex((item) => item.status === "active");
 		setScheduleBackup([...schedule]);
 		setActiveIndexBackup(activeIdx);
 
 		const now = getCurrentTime();
-		setBreakStartTime(now);
 		const end = new Date();
 		end.setMinutes(end.getMinutes() + 15);
 		const endStr = end.toLocaleTimeString("pl-PL", {
@@ -591,7 +717,6 @@ export default function SessionDetails() {
 		setBreakEndTime(endStr);
 
 		const breakItem = { time: now, title: "Przerwa", status: "waiting" };
-
 		const newSchedule = [...schedule];
 		const newMinutes = parseTimeToMinutes(now);
 		let insertIndex = newSchedule.length;
@@ -611,7 +736,6 @@ export default function SessionDetails() {
 		});
 
 		setSchedule(updatedSchedule);
-
 		const breakPoint = {
 			number: "PRZERWA",
 			title: "Przerwa",
@@ -620,9 +744,9 @@ export default function SessionDetails() {
 		setDisplayPoint(breakPoint);
 		setPointChanging(true);
 		setTimeout(() => setPointChanging(false), 400);
-
 		setDisplaySpeaker(null);
 		setSessionMode("break");
+		setNotice(`Rozpoczęto przerwę (planowany koniec: ${endStr}).`);
 
 		updateSession({
 			schedule: updatedSchedule,
@@ -634,47 +758,39 @@ export default function SessionDetails() {
 
 	const confirmBreakEnd = () => {
 		if (!breakEndTime) return;
-
-		const updatedSchedule = schedule.map((item) => {
-			if (item.status === "active") {
-				return { ...item, title: `Przerwa do ${breakEndTime}` };
-			}
-			return item;
-		});
-		setSchedule(updatedSchedule);
-		updateSession({
-			schedule: updatedSchedule,
-			currentPoint: { ...displayPoint, title: `Przerwa do ${breakEndTime}` },
-		});
-
-		setDisplayPoint((prev) => ({
-			...prev,
+		const updatedSchedule = schedule.map((item) =>
+			item.status === "active"
+				? { ...item, title: `Przerwa do ${breakEndTime}` }
+				: item,
+		);
+		const nextPoint = {
+			...displayPoint,
 			title: `Przerwa do ${breakEndTime}`,
-		}));
+		};
+		setSchedule(updatedSchedule);
+		setDisplayPoint(nextPoint);
 		setPointChanging(true);
 		setTimeout(() => setPointChanging(false), 400);
+		setNotice(`Zaktualizowano godzinę końca przerwy na ${breakEndTime}.`);
+		updateSession({ schedule: updatedSchedule, currentPoint: nextPoint });
 	};
 
 	const cancelBreak = () => {
 		if (sessionMode !== "break") return;
-
 		const restoredSchedule = scheduleBackup || schedule;
-
 		setSchedule(restoredSchedule);
 		setScheduleBackup(null);
 		setActiveIndexBackup(null);
 		setBreakEndTime("");
-		setBreakStartTime("");
 		setSessionMode("normal");
 		setIsPointDisabled(false);
-
-		setDisplaySpeaker(session?.currentSpeaker);
-		setDisplayPoint(session?.currentPoint);
+		setDisplaySpeaker(session?.currentSpeaker ?? null);
+		setDisplayPoint(session?.currentPoint ?? null);
 		setSpeakerChanging(true);
 		setTimeout(() => setSpeakerChanging(false), 400);
 		setPointChanging(true);
 		setTimeout(() => setPointChanging(false), 400);
-
+		setNotice("Anulowano przerwę i przywrócono harmonogram.");
 		updateSession({
 			schedule: restoredSchedule,
 			sessionMode: "normal",
@@ -685,7 +801,6 @@ export default function SessionDetails() {
 	const setOrganizationalTeam = () => {
 		if (sessionMode === "zo") return;
 		if (sessionMode === "break") cancelBreak();
-
 		const activeIdx = schedule.findIndex((item) => item.status === "active");
 		setScheduleBackup([...schedule]);
 		setActiveIndexBackup(activeIdx);
@@ -715,6 +830,7 @@ export default function SessionDetails() {
 		setSpeakerChanging(true);
 		setTimeout(() => setSpeakerChanging(false), 400);
 		setSessionMode("zo");
+		setNotice("Włączono tryb Zespołu Organizacyjnego.");
 
 		updateSession({
 			schedule: neutralSchedule,
@@ -725,19 +841,17 @@ export default function SessionDetails() {
 
 	const cancelZO = () => {
 		if (sessionMode !== "zo" || !scheduleBackup) return;
-
 		setSchedule(scheduleBackup);
 		setScheduleBackup(null);
 		setActiveIndexBackup(null);
 		setSessionMode("normal");
-
-		setDisplaySpeaker(session?.currentSpeaker);
-		setDisplayPoint(session?.currentPoint);
+		setDisplaySpeaker(session?.currentSpeaker ?? null);
+		setDisplayPoint(session?.currentPoint ?? null);
 		setSpeakerChanging(true);
 		setTimeout(() => setSpeakerChanging(false), 400);
 		setPointChanging(true);
 		setTimeout(() => setPointChanging(false), 400);
-
+		setNotice("Zakończono tryb Zespołu Organizacyjnego.");
 		updateSession({
 			schedule: scheduleBackup,
 			sessionMode: "normal",
@@ -745,18 +859,18 @@ export default function SessionDetails() {
 		});
 	};
 
-	const addScheduleItem = (time, title) => {
-		if (!title.trim()) return;
+	const addScheduleItem = (itemTime, itemTitle) => {
+		if (!itemTitle.trim()) return;
 		const newItem = {
-			time: time || "Nowy",
-			title: title.trim(),
+			time: itemTime || "Nowy",
+			title: itemTitle.trim(),
 			status: "waiting",
 		};
 		let newSchedule;
-		if (!time || time === "Nowy") {
+		if (!itemTime || itemTime === "Nowy") {
 			newSchedule = [...schedule, newItem];
 		} else {
-			const newMinutes = parseTimeToMinutes(time);
+			const newMinutes = parseTimeToMinutes(itemTime);
 			let insertIndex = schedule.length;
 			for (let i = schedule.length - 1; i >= 0; i--) {
 				const currentMinutes = parseTimeToMinutes(schedule[i].time);
@@ -769,15 +883,17 @@ export default function SessionDetails() {
 			newSchedule.splice(insertIndex, 0, newItem);
 		}
 		setSchedule(newSchedule);
+		syncDisplayPointWithSchedule(newSchedule, displayPoint);
+		setNotice("Dodano punkt do harmonogramu.");
 		updateSession({ schedule: newSchedule });
 	};
 
 	const removeScheduleItem = (index) => {
-		if (window.confirm("Czy na pewno usunąć ten punkt?")) {
-			const newSchedule = schedule.filter((_, i) => i !== index);
-			setSchedule(newSchedule);
-			updateSession({ schedule: newSchedule });
-		}
+		if (!window.confirm("Czy na pewno usunąć ten punkt?")) return;
+		const newSchedule = schedule.filter((_, i) => i !== index);
+		setSchedule(newSchedule);
+		setNotice("Usunięto punkt z harmonogramu.");
+		updateSession({ schedule: newSchedule });
 	};
 
 	const moveScheduleItem = (index, direction) => {
@@ -800,256 +916,400 @@ export default function SessionDetails() {
 			return { ...item, status: "waiting" };
 		});
 		setSchedule(newSchedule);
+		syncDisplayPointWithSchedule(newSchedule, displayPoint);
 		updateSession({ schedule: newSchedule });
 	};
 
 	const nextItem = () => {
 		if (sessionMode === "zo") return;
 		const activeIndex = schedule.findIndex((item) => item.status === "active");
-		if (activeIndex < schedule.length - 1) {
-			setActiveItem(activeIndex + 1);
-		}
+		if (activeIndex < schedule.length - 1) setActiveItem(activeIndex + 1);
 	};
 
 	const prevItem = () => {
 		if (sessionMode === "zo") return;
 		const activeIndex = schedule.findIndex((item) => item.status === "active");
-		if (activeIndex > 0) {
-			setActiveItem(activeIndex - 1);
-		}
-	};
-
-	const toggleZOContentEdit = () => {
-		setIsEditingZO(!isEditingZO);
+		if (activeIndex > 0) setActiveItem(activeIndex - 1);
 	};
 
 	const saveZOContent = () => {
 		setIsEditingZO(false);
 		if (sessionMode === "zo") {
-			const updatedPoint = {
-				...displayPoint,
-				type: zoContent,
-			};
+			const updatedPoint = { ...displayPoint, type: zoContent };
 			setDisplayPoint(updatedPoint);
-
-			updateSession({
-				currentPoint: updatedPoint,
-				zoContent: zoContent,
-			});
+			updateSession({ currentPoint: updatedPoint, zoContent });
 		}
 	};
 
-	/* ─── Socket: harmonogram, mówcy, tryb sesji ─── */
-	useEffect(() => {
-		if (!socket) return;
-
-		const handleScheduleUpdate = (newSchedule) => {
-			setPointChanging(true);
-			setTimeout(() => {
-				setSchedule(newSchedule);
-				setPointChanging(false);
-			}, 200);
-		};
-
-		const handleSpeakerUpdate = (newSpeaker) => {
-			setSpeakerChanging(true);
-			setTimeout(() => {
-				setDisplaySpeaker(newSpeaker);
-				setSpeakerChanging(false);
-			}, 200);
-		};
-
-		const handleSpeakersUpdate = (newSpeakers) => {
-			setPlannedSpeakers(newSpeakers);
-		};
-
-		const handleSessionModeUpdate = (newMode) => {
-			setSessionMode(newMode);
-			if (newMode === "break") {
-				setDisplaySpeaker(null);
-			}
-		};
-
-		socket.on("sessionModeUpdated", handleSessionModeUpdate);
-		socket.on("scheduleUpdated", handleScheduleUpdate);
-		socket.on("speakerUpdated", handleSpeakerUpdate);
-		socket.on("speakersUpdated", handleSpeakersUpdate);
-
-		return () => {
-			socket.off("scheduleUpdated", handleScheduleUpdate);
-			socket.off("speakerUpdated", handleSpeakerUpdate);
-			socket.off("speakersUpdated", handleSpeakersUpdate);
-			socket.off("sessionModeUpdated", handleSessionModeUpdate);
-		};
-	}, [socket]);
+	const handleScheduleFieldChange = (index, field, value) => {
+		const newSchedule = schedule.map((item, i) =>
+			i === index ? { ...item, [field]: value } : item,
+		);
+		setSchedule(newSchedule);
+		updateSessionDebounced({ schedule: newSchedule });
+	};
 
 	const speakerNames = Object.keys(allSpeakers);
-	const filteredSpeakers = speakerNames.filter((name) =>
+	const autocompleteSpeakers = speakerNames.filter((name) =>
 		name.toLowerCase().includes(draftSpeakerName.toLowerCase()),
 	);
 
+	const filteredPlannedSpeakers = useMemo(() => {
+		const q = speakerSearch.trim().toLowerCase();
+		return plannedSpeakers
+			.map((s, originalIndex) => ({ ...s, originalIndex }))
+			.filter((s) => {
+				const matchesStatus =
+					speakerStatusFilter === "all" || s.status === speakerStatusFilter;
+				if (!matchesStatus) return false;
+				if (!q) return true;
+				return `${s.name ?? ""} ${s.role ?? ""} ${s.club ?? ""}`
+					.toLowerCase()
+					.includes(q);
+			});
+	}, [plannedSpeakers, speakerSearch, speakerStatusFilter]);
+
+	const visibleSpeakers = useMemo(
+		() => filteredPlannedSpeakers.slice(0, visibleLimit),
+		[filteredPlannedSpeakers, visibleLimit],
+	);
+
+	const filteredSchedule = useMemo(() => {
+		return schedule
+			.map((item, originalIndex) => ({ ...item, originalIndex }))
+			.filter(
+				(item) => scheduleFilter === "all" || item.status === scheduleFilter,
+			);
+	}, [schedule, scheduleFilter]);
+
 	const showSpeaker = sessionMode !== "break" && displaySpeaker !== null;
+	const remainingSpeakersCount = plannedSpeakers.filter(
+		(s) => s.status !== "done",
+	).length;
+	const activeScheduleIndex = schedule.findIndex(
+		(item) => item.status === "active",
+	);
+	const activeScheduleItem =
+		activeScheduleIndex !== -1 ? schedule[activeScheduleIndex] : null;
+	const scheduleCountLabel = `${schedule.length} ${pluralize(
+		schedule.length,
+		"punkt",
+		"punkty",
+		"punktów",
+	)}`;
+
+	const sessionModeBadge =
+		sessionMode === "break"
+			? { label: "Przerwa", tone: "warn" }
+			: sessionMode === "zo"
+				? { label: "Zespół Organizacyjny", tone: "neutral" }
+				: { label: "Na żywo", tone: "ok" };
+
+	const renderModeControls = () => {
+		if (sessionMode === "break") {
+			return (
+				<div className={styles.modeBar}>
+					<label className={styles.field}>
+						<span className={styles.fieldLabel}>Przerwa do (godz.)</span>
+						<input
+							type="time"
+							value={breakEndTime}
+							onChange={(e) => setBreakEndTime(e.target.value)}
+							className={styles.input}
+							step="60"
+						/>
+					</label>
+					<div className={styles.itemActions}>
+						<button
+							type="button"
+							className={`${styles.btn} ${styles.btnPrimary}`}
+							onClick={confirmBreakEnd}
+						>
+							Zatwierdź
+						</button>
+						<button
+							type="button"
+							className={`${styles.btn} ${styles.btnGhost}`}
+							onClick={cancelBreak}
+						>
+							Anuluj przerwę
+						</button>
+					</div>
+				</div>
+			);
+		}
+
+		if (sessionMode === "zo") {
+			return (
+				<div className={styles.modeBar}>
+					<div className={styles.field}>
+						<span className={styles.fieldLabel}>Treść trybu ZO</span>
+						{isEditingZO ? (
+							<input
+								type="text"
+								value={zoContent}
+								onChange={(e) => setZoContent(e.target.value)}
+								onBlur={saveZOContent}
+								onKeyDown={(e) => {
+									if (e.key === "Enter") saveZOContent();
+								}}
+								className={styles.input}
+								autoFocus
+							/>
+						) : (
+							<button
+								type="button"
+								className={`${styles.btn} ${styles.btnGhost}`}
+								onClick={() => setIsEditingZO(true)}
+							>
+								<Pencil size={14} />
+								<span>{zoContent}</span>
+							</button>
+						)}
+					</div>
+					<div className={styles.itemActions}>
+						<button
+							type="button"
+							className={`${styles.btn} ${styles.btnGhost}`}
+							onClick={cancelZO}
+						>
+							Zakończ ZO
+						</button>
+					</div>
+				</div>
+			);
+		}
+
+		return (
+			<div className={styles.itemActions}>
+				<button
+					type="button"
+					className={`${styles.btn} ${styles.btnGhost}`}
+					onClick={startBreak}
+				>
+					Przerwa
+				</button>
+				<button
+					type="button"
+					className={`${styles.btn} ${styles.btnGhost}`}
+					onClick={setOrganizationalTeam}
+				>
+					Tryb ZO
+				</button>
+				{displayPoint && !isPointDisabled ? (
+					<button
+						type="button"
+						className={`${styles.btn} ${styles.btnGhost}`}
+						onClick={disableCurrentPoint}
+					>
+						Ukryj punkt
+					</button>
+				) : (
+					<button
+						type="button"
+						className={`${styles.btn} ${styles.btnPrimary}`}
+						onClick={restoreCurrentPoint}
+					>
+						Przywróć punkt
+					</button>
+				)}
+			</div>
+		);
+	};
+
+	if (loading) {
+		return (
+			<div className={styles.page}>
+				<p className={styles.muted}>Ładowanie szczegółów posiedzenia…</p>
+			</div>
+		);
+	}
 
 	return (
-		<div className={styles.sessionPage}>
-			{/* ── TOP BAR ── */}
-			<div className={styles.sessionTopBar}>
-				<BackButton to="/panel" label="Panel" />
-				<span
-					className={`${styles.wsStatus} ${isConnected ? styles.connected : styles.disconnected}`}
-				>
-					<span className={styles.circleWsStatus} />
-					{isConnected ? "Połączono" : "Rozłączono"}
-				</span>
-			</div>
-
-			{/* ── HEADER ── */}
-			<header className={styles.sessionHeader}>
-				<div className={styles.sessionHeaderText}>
-					<h1>{title}</h1>
-					<p className={styles.sessionDate}>{date}</p>
+		<div className={styles.page}>
+			<header className={styles.topbar}>
+				<div className={styles.topbarMain}>
+					<p className={styles.eyebrow}>
+						{isConnected ? "Połączono na żywo" : "Tryb offline"}
+						{date ? ` · ${date}` : ""}
+					</p>
+					<h1 className={styles.title}>{title || "Szczegóły posiedzenia"}</h1>
 				</div>
-				{isAuthorized && (
-					<div className={styles.adminToggleContainer}>
-						<span className={styles.adminToggleLabel}>
-							{adminMode ? "Tryb Admina" : "Tryb Użytkownika"}
-						</span>
-						<label className={styles.adminToggle}>
-							<input
-								type="checkbox"
-								checked={adminMode}
-								onChange={() => setAdminMode(!adminMode)}
-							/>
-							<span className={styles.adminToggleSlider} />
-						</label>
-					</div>
-				)}
+
+				<div className={styles.topbarSide}>
+					<p className={styles.subtitle}>
+						{scheduleCountLabel} · {remainingSpeakersCount} z{" "}
+						{plannedSpeakers.length} mówców
+					</p>
+					<StatusPill
+						label={sessionModeBadge.label}
+						tone={sessionModeBadge.tone}
+					/>
+				</div>
 			</header>
 
-			{/* ── PLANOWANI MÓWCY ── */}
-			{plannedSpeakers.length > 0 && (
-				<section className={styles.speakerHistorySection}>
-					<div className={styles.speakerHistoryHeader}>
-						<h3>Planowani mówcy</h3>
-						<span className={styles.speakerCount}>
-							{plannedSpeakers.filter((s) => s.status !== "done").length} /{" "}
-							{plannedSpeakers.length} pozostało
-						</span>
-					</div>
-					<div className={styles.speakerHistoryList}>
-						{plannedSpeakers.map((speaker, index) => (
-							<div
-								key={index}
-								className={`${styles.speakerHistoryItem} ${speaker.status === "active" ? styles.active : ""
-									} ${speaker.status === "done" ? styles.done : ""}`}
-							>
-								<div className={styles.speakerHistoryAvatar}>
-									{speaker.name.charAt(0)}
-								</div>
-								<div className={styles.speakerHistoryInfo}>
-									{adminMode ? (
-										<>
-											<input
-												type="text"
-												value={speaker.name}
-												onChange={(e) =>
-													editSpeaker(index, "name", e.target.value)
-												}
-												className={`${styles.adminInput} ${styles.speakerEditInput} ${speaker.status === "done" ? styles.crossed : ""
-													}`}
-											/>
-											<input
-												type="text"
-												value={speaker.role || ""}
-												onChange={(e) =>
-													editSpeaker(index, "role", e.target.value)
-												}
-												className={`${styles.adminInput} ${styles.speakerEditInput} ${styles.speakerRoleInput}`}
-											/>
-										</>
-									) : (
-										<>
-											<div
-												className={`${styles.speakerHistoryName} ${speaker.status === "done" ? styles.crossed : ""
-													}`}
-											>
-												{speaker.name}
-											</div>
-											<div className={styles.speakerHistoryRole}>
-												{speaker.role}
-											</div>
-										</>
-									)}
-								</div>
-
-								{speaker.status === "done" && (
-									<span
-										className={`${styles.speakerHistoryStatus} ${styles.done}`}
-									>
-										<Check size={16} strokeWidth={3} />
-									</span>
-								)}
-								{speaker.status === "active" && (
-									<span
-										className={`${styles.speakerHistoryStatus} ${styles.active}`}
-									>
-										<Circle size={12} fill="currentColor" />
-									</span>
-								)}
-								{speaker.status === "waiting" && (
-									<span
-										className={`${styles.speakerHistoryStatus} ${styles.waiting}`}
-									>
-										<Circle size={12} />
-									</span>
-								)}
-
-								<div className={styles.speakerHistoryTime}>{speaker.time}</div>
-
-								{adminMode && (
-									<div className={styles.speakerActions}>
-										{speaker.status !== "done" && (
-											<button
-												onClick={() => markSpeakerDone(index)}
-												className={`${styles.speakerActionBtn} ${styles.doneBtn}`}
-												title="Oznacz jako zrealizowane"
-											>
-												<Check size={14} />
-											</button>
-										)}
-										{speaker.status === "done" && (
-											<button
-												onClick={() => markSpeakerActive(index)}
-												className={`${styles.speakerActionBtn} ${styles.activeBtn}`}
-												title="Przywróć"
-											>
-												<RotateCcw size={14} />
-											</button>
-										)}
-										<button
-											onClick={() => removeSpeaker(index)}
-											className={`${styles.speakerActionBtn} ${styles.deleteBtn}`}
-											title="Usuń mówcę"
-										>
-											<Trash2 size={14} />
-										</button>
-									</div>
-								)}
-							</div>
-						))}
-					</div>
-				</section>
+			{error && (
+				<div className={styles.error} role="alert">
+					{error}
+				</div>
 			)}
 
-			{/* ── LIVE: MÓWCA + PUNKT ── */}
-			<section className={styles.sessionLive}>
-				{showSpeaker && (
-					<div className={styles.liveCard}>
-						<h2 className={styles.liveCardTitle}>AKTUALNIE MÓWI</h2>
+			{notice && (
+				<div className={styles.success} role="status">
+					{notice}
+				</div>
+			)}
 
-						{adminMode ? (
-							<div className={styles.adminSpeakerEdit}>
-								<div className={styles.autocompleteWrapper}>
+			{/* Zakładki sekcji – żeby strona nie była jednym długim ciągiem */}
+			<nav className={styles.statusTabs} aria-label="Sekcje posiedzenia">
+				<button
+					type="button"
+					className={`${styles.statusTab} ${
+						sectionTab === "overview" ? styles.statusTabActive : ""
+					}`}
+					onClick={() => setSectionTab("overview")}
+				>
+					<span>Na żywo</span>
+				</button>
+				<button
+					type="button"
+					className={`${styles.statusTab} ${
+						sectionTab === "speakers" ? styles.statusTabActive : ""
+					}`}
+					onClick={() => setSectionTab("speakers")}
+				>
+					<span>Planowani mówcy</span>
+					<span className={styles.statusTabCount}>
+						{plannedSpeakers.length}
+					</span>
+				</button>
+				<button
+					type="button"
+					className={`${styles.statusTab} ${
+						sectionTab === "schedule" ? styles.statusTabActive : ""
+					}`}
+					onClick={() => setSectionTab("schedule")}
+				>
+					<span>Harmonogram</span>
+					<span className={styles.statusTabCount}>{schedule.length}</span>
+				</button>
+			</nav>
+
+			{/* ZAKŁADKA 1: NA ŻYWO (podgląd + szybkie sterowanie + skrót kolejki i punktu) */}
+			{sectionTab === "overview" && (
+				<section className={styles.section}>
+					<div className={styles.sectionHeader}>
+						<h2 className={styles.sectionTitle}>Stan bieżący</h2>
+						{adminMode && isAuthorized && renderModeControls()}
+					</div>
+
+					<div className={styles.liveGrid}>
+						<div
+							className={`${styles.liveCard} ${
+								speakerChanging ? styles["liveCard--changing"] : ""
+							}`}
+						>
+							<div className={styles.itemMeta}>
+								<span className={styles.itemCategory}>Aktualnie mówi</span>
+								{showSpeaker?.time && (
+									<span className={styles.itemMetaPart}>
+										Od {showSpeaker.time}
+									</span>
+								)}
+							</div>
+							<h3 className={styles.itemTitle}>
+								{showSpeaker ? showSpeaker.name : "Brak aktywnego mówcy"}
+							</h3>
+							<p className={styles.itemDesc}>
+								{[showSpeaker?.club, showSpeaker?.role]
+									.filter(Boolean)
+									.join(" · ") || "—"}
+							</p>
+							{adminMode && isAuthorized && (
+								<div className={styles.scheduleRow}>
+									<button
+										type="button"
+										className={`${styles.btn} ${styles.btnGhost}`}
+										onClick={goToPreviousSpeaker}
+										disabled={currentSpeakerIndex <= 0}
+									>
+										<ChevronLeft size={15} />
+										<span>Poprzedni</span>
+									</button>
+									<button
+										type="button"
+										className={`${styles.btn} ${styles.btnPrimary}`}
+										onClick={goToNextSpeaker}
+										disabled={currentSpeakerIndex >= plannedSpeakers.length - 1}
+									>
+										<span>Następny</span>
+										<ChevronRight size={15} />
+									</button>
+								</div>
+							)}
+						</div>
+
+						<div
+							className={`${styles.liveCard} ${
+								pointChanging ? styles["liveCard--changing"] : ""
+							}`}
+						>
+							<div className={styles.itemMeta}>
+								<span className={styles.itemCategory}>Punkt obrad</span>
+								{displayPoint?.number && (
+									<span className={styles.itemMetaPart}>
+										#{displayPoint.number}
+									</span>
+								)}
+								{displayPoint?.type && (
+									<span className={styles.itemMetaPart}>
+										{displayPoint.type}
+									</span>
+								)}
+							</div>
+							<h3 className={styles.itemTitle}>
+								{displayPoint?.title ||
+									activeScheduleItem?.title ||
+									"Punkt ukryty lub nieustawiony"}
+							</h3>
+							<p className={styles.itemDesc}>
+								{activeScheduleItem?.time
+									? `Godz. ${activeScheduleItem.time}`
+									: "Zarządzaj punktami w zakładce Harmonogram"}
+							</p>
+							{adminMode && isAuthorized && sessionMode !== "zo" && (
+								<div className={styles.scheduleRow}>
+									<button
+										type="button"
+										className={`${styles.btn} ${styles.btnGhost}`}
+										onClick={prevItem}
+										disabled={activeScheduleIndex <= 0}
+									>
+										<ChevronLeft size={15} />
+										<span>Poprzedni punkt</span>
+									</button>
+									<button
+										type="button"
+										className={`${styles.btn} ${styles.btnPrimary}`}
+										onClick={nextItem}
+										disabled={
+											activeScheduleIndex === -1 ||
+											activeScheduleIndex >= schedule.length - 1
+										}
+									>
+										<span>Następny punkt</span>
+										<ChevronRight size={15} />
+									</button>
+								</div>
+							)}
+						</div>
+					</div>
+
+					{adminMode && isAuthorized && (
+						<div className={styles.controls}>
+							<div className={styles.controlsRow}>
+								<div className={`${styles.field} ${styles.autocompleteWrap}`}>
+									<span className={styles.fieldLabel}>Wybierz mówcę</span>
 									<input
 										type="text"
 										value={draftSpeakerName}
@@ -1058,474 +1318,475 @@ export default function SessionDetails() {
 											setShowSuggestions(true);
 										}}
 										onFocus={() => setShowSuggestions(true)}
-										onBlur={() =>
-											setTimeout(() => setShowSuggestions(false), 200)
-										}
-										placeholder="Wpisz imię i nazwisko"
-										className={styles.adminInput}
+										onBlur={() => {
+											blurTimer.current = setTimeout(
+												() => setShowSuggestions(false),
+												150,
+											);
+										}}
 										onKeyDown={(e) => {
 											if (e.key === "Enter") {
 												e.preventDefault();
 												selectSpeaker(draftSpeakerName);
 											}
 										}}
+										placeholder="Wpisz imię i nazwisko…"
+										className={styles.input}
 									/>
-									{showSuggestions && filteredSpeakers.length > 0 && (
-										<ul className={styles.suggestionsList}>
-											{filteredSpeakers.map((name) => (
-												<li
-													key={name}
-													onMouseDown={() => selectSpeaker(name)}
-												>
-													{name}
+									{showSuggestions && autocompleteSpeakers.length > 0 && (
+										<ul className={styles.suggestions}>
+											{autocompleteSpeakers.slice(0, 8).map((name) => (
+												<li key={name}>
+													<button
+														type="button"
+														className={styles.suggestionBtn}
+														onMouseDown={(e) => {
+															e.preventDefault();
+															selectSpeaker(name);
+														}}
+													>
+														<span>{name}</span>
+														<span className={styles.subtitle}>
+															{allSpeakers[name]?.club ||
+																allSpeakers[name]?.role}
+														</span>
+													</button>
 												</li>
 											))}
 										</ul>
 									)}
 								</div>
 
-								<div className={styles.adminSpeakerPreview}>
-									<div
-										className={`${styles.speakerWrapper} ${speakerChanging ? styles.changing : ""
-											}`}
-									>
-										<div className={styles.speaker}>
-											<div className={styles.speakerAvatar}>
-												{displaySpeaker?.name?.charAt(0) || "?"}
-											</div>
-											<div>
-												<h3>{displaySpeaker?.name || "Brak"}</h3>
-												<p>{displaySpeaker?.role || ""}</p>
-												{displaySpeaker?.club &&
-													displaySpeaker.club !== "Nieznany klub" && (
-														<span>{displaySpeaker.club}</span>
-													)}
-											</div>
-										</div>
-										<div className={styles.speechTime}>
-											Wystąpienie od {displaySpeaker?.time || ""}
-										</div>
-									</div>
-								</div>
-
-								<div className={styles.adminAddSpeaker}>
-									<h4>Dodaj nowego mówcę</h4>
-									<form
-										onSubmit={addCustomSpeaker}
-										className={styles.addSpeakerForm}
-									>
-										<input
-											type="text"
-											placeholder="Imię i nazwisko"
-											value={newSpeakerName}
-											onChange={(e) => setNewSpeakerName(e.target.value)}
-											className={styles.adminInput}
-											required
-										/>
-										<input
-											type="text"
-											placeholder="Klub (opcjonalne)"
-											value={newSpeakerClub}
-											onChange={(e) => setNewSpeakerClub(e.target.value)}
-											className={styles.adminInput}
-										/>
-										<input
-											type="text"
-											placeholder="Rola (np. Parlamentarzysta)"
-											value={newSpeakerRole}
-											onChange={(e) => setNewSpeakerRole(e.target.value)}
-											className={styles.adminInput}
-										/>
-										<button type="submit" className={styles.addBtn}>
-											Dodaj mówcę
-										</button>
-									</form>
-
-									<div className={styles.speakerBts}>
-										<button
-											className={`${styles.navSpeakerBtn} ${styles.previousSpeaker}`}
-											onClick={goToPreviousSpeaker}
-											disabled={currentSpeakerIndex <= 0}
-										>
-											<ChevronLeft size={18} /> Poprzedni mówca
-										</button>
-										<button
-											className={`${styles.navSpeakerBtn} ${styles.nextSpeaker}`}
-											onClick={goToNextSpeaker}
-											disabled={
-												currentSpeakerIndex >= plannedSpeakers.length - 1
-											}
-										>
-											Następny mówca <ChevronRight size={18} />
-										</button>
-									</div>
-								</div>
-							</div>
-						) : (
-							<div
-								className={`${styles.speakerWrapper} ${speakerChanging ? styles.changing : ""
-									}`}
-							>
-								<div className={styles.speaker}>
-									<div className={styles.speakerAvatar}>
-										{displaySpeaker?.name?.charAt(0) || "?"}
-									</div>
-									<div>
-										<h3>{displaySpeaker?.name || "Brak"}</h3>
-										<p>{displaySpeaker?.role || ""}</p>
-										{displaySpeaker?.club &&
-											displaySpeaker.club !== "Nieznany klub" && (
-												<span>{displaySpeaker.club}</span>
-											)}
-									</div>
-								</div>
-								<div className={styles.speechTime}>
-									Wystąpienie od {displaySpeaker?.time || ""}
-								</div>
-							</div>
-						)}
-					</div>
-				)}
-
-				{displayPoint && !isPointDisabled ? (
-					<div className={styles.liveCard}>
-						<h2 className={styles.liveCardTitle}>AKTUALNY PUNKT</h2>
-						<div
-							className={`${styles.agendaCurrent} ${pointChanging ? styles.changing : ""
-								}`}
-						>
-							<span>PUNKT {displayPoint.number}</span>
-							<h3>{displayPoint.title}</h3>
-							<p>{displayPoint.type}</p>
-						</div>
-
-						{adminMode && (
-							<div className={styles.adminPointActions}>
-								{sessionMode === "break" ? (
-									<div className={styles.breakControls}>
-										<span className={styles.breakInfo}>
-											Przerwa do:
-											<input
-												type="time"
-												value={breakEndTime}
-												onChange={(e) => setBreakEndTime(e.target.value)}
-												className={`${styles.adminInput} ${styles.breakTimeInput}`}
-												step="60"
-											/>
-										</span>
-										<button
-											className={styles.confirmBtn}
-											onClick={confirmBreakEnd}
-										>
-											Zatwierdź
-										</button>
-										<button className={styles.cancelBtn} onClick={cancelBreak}>
-											Anuluj przerwę
-										</button>
-									</div>
-								) : sessionMode === "zo" ? (
-									<div className={styles.breakControls}>
-										<span className={styles.breakInfo}>
-											Tryb ZO –
-											{isEditingZO ? (
-												<input
-													type="text"
-													value={zoContent}
-													onChange={(e) => setZoContent(e.target.value)}
-													onBlur={saveZOContent}
-													onKeyDown={(e) => {
-														if (e.key === "Enter") saveZOContent();
-													}}
-													className={`${styles.adminInput} ${styles.zoContentInput}`}
-													autoFocus
-												/>
-											) : (
-												<button
-													type="button"
-													onClick={toggleZOContentEdit}
-													className={styles.zoContentDisplay}
-												>
-													{zoContent} <Pencil size={14} />
-												</button>
-											)}
-										</span>
-										<button className={styles.cancelBtn} onClick={cancelZO}>
-											Zakończ ZO
-										</button>
-									</div>
-								) : (
-									<>
-										<button className={styles.breakBtn} onClick={startBreak}>
-											PRZERWA
-										</button>
-										<button
-											className={styles.zoBtn}
-											onClick={setOrganizationalTeam}
-										>
-											ZO
-										</button>
-										<button
-											className={styles.disablePointBtn}
-											onClick={disableCurrentPoint}
-											title="Wyłącz wyświetlanie aktualnego punktu"
-										>
-											Wyłącz punkt
-										</button>
-									</>
-								)}
-							</div>
-						)}
-					</div>
-				) : (
-					adminMode && (
-						<div className={styles.liveCard}>
-							<h2 className={styles.liveCardTitle}>AKTUALNY PUNKT</h2>
-							<div
-								className={`${styles.agendaCurrent} ${styles.pointDisabled}`}
-							>
-								<h3>Wyłączono wyświetlanie punktu</h3>
-								<p>Kliknij „Przywróć punkt", aby ponownie pokazać</p>
-							</div>
-							<div className={styles.adminPointActions}>
-								{sessionMode === "break" ? (
-									<div className={styles.breakControls}>
-										<span className={styles.breakInfo}>
-											Przerwa do:
-											<input
-												type="time"
-												value={breakEndTime}
-												onChange={(e) => setBreakEndTime(e.target.value)}
-												className={`${styles.adminInput} ${styles.breakTimeInput}`}
-												step="60"
-											/>
-										</span>
-										<button
-											className={styles.confirmBtn}
-											onClick={confirmBreakEnd}
-										>
-											Zatwierdź
-										</button>
-										<button className={styles.cancelBtn} onClick={cancelBreak}>
-											Anuluj przerwę
-										</button>
-									</div>
-								) : sessionMode === "zo" ? (
-									<div className={styles.breakControls}>
-										<span className={styles.breakInfo}>
-											Tryb ZO –
-											{isEditingZO ? (
-												<input
-													type="text"
-													value={zoContent}
-													onChange={(e) => setZoContent(e.target.value)}
-													onBlur={saveZOContent}
-													onKeyDown={(e) => {
-														if (e.key === "Enter") saveZOContent();
-													}}
-													className={`${styles.adminInput} ${styles.zoContentInput}`}
-													autoFocus
-												/>
-											) : (
-												<button
-													type="button"
-													onClick={toggleZOContentEdit}
-													className={styles.zoContentDisplay}
-												>
-													{zoContent} <Pencil size={14} />
-												</button>
-											)}
-										</span>
-										<button className={styles.cancelBtn} onClick={cancelZO}>
-											Zakończ ZO
-										</button>
-									</div>
-								) : (
-									<>
-										<button className={styles.breakBtn} onClick={startBreak}>
-											PRZERWA
-										</button>
-										<button
-											className={styles.zoBtn}
-											onClick={setOrganizationalTeam}
-										>
-											ZO
-										</button>
-										<button
-											className={styles.restorePointBtn}
-											onClick={restoreCurrentPoint}
-											title="Przywróć aktualny punkt"
-										>
-											Przywróć punkt
-										</button>
-									</>
-								)}
-							</div>
-						</div>
-					)
-				)}
-			</section>
-
-			{/* ── HARMONOGRAM ── */}
-			<section className={styles.sessionContent}>
-				<div className={styles.sessionPanel}>
-					<div className={styles.panelHeader}>
-						<h2 className={styles.panelTitle}>HARMONOGRAM POSIEDZENIA</h2>
-						{adminMode && (
-							<div className={styles.adminNav}>
-								<button onClick={prevItem} className={styles.navBtn}>
-									Poprzedni
+								<button
+									type="button"
+									className={`${styles.btn} ${styles.btnPrimary}`}
+									onClick={() => selectSpeaker(draftSpeakerName)}
+								>
+									Ustaw mówcę
 								</button>
-								<button onClick={nextItem} className={styles.navBtn}>
-									Dalej
+
+								<button
+									type="button"
+									className={`${styles.btn} ${styles.btnGhost}`}
+									onClick={() => setSectionTab("speakers")}
+								>
+									Cała kolejka ({plannedSpeakers.length})
 								</button>
 							</div>
-						)}
-					</div>
 
-					<div className={styles.timeline}>
-						{(schedule ?? []).map((item, index) => (
-							<div
-								className={`${styles.timelineItem} ${styles[item.status] || ""}`}
-								key={index}
-							>
-								<div className={styles.timelineTime}>
-									{adminMode ? (
-										<input
-											type="text"
-											value={item.time}
-											onChange={(e) => {
-												const newSchedule = [...schedule];
-												newSchedule[index].time = e.target.value;
-												setSchedule(newSchedule);
-												updateSessionDebounced({ schedule: newSchedule });
-											}}
-											className={`${styles.adminInput} ${styles.timeInput}`}
-										/>
-									) : (
-										item.time
-									)}
-								</div>
-								<div className={styles.timelineDot} />
-								<div className={styles.timelineContent}>
-									{adminMode ? (
-										<div className={styles.adminScheduleItem}>
-											<input
-												type="text"
-												value={item.time}
-												onChange={(e) => {
-													const newSchedule = [...schedule];
-													newSchedule[index].time = e.target.value;
-													setSchedule(newSchedule);
-													updateSessionDebounced({ schedule: newSchedule });
-												}}
-												className={`${styles.adminInput} ${styles.timeInput}`}
-											/>
-											<input
-												type="text"
-												value={item.title}
-												onChange={(e) => {
-													const newSchedule = [...schedule];
-													newSchedule[index].title = e.target.value;
-													setSchedule(newSchedule);
-													updateSessionDebounced({ schedule: newSchedule });
-												}}
-												className={`${styles.adminInput} ${styles.titleInput} ${item.status === "crossed" ? styles.crossed : ""
-													}`}
-											/>
-											<div className={styles.adminItemActions}>
-												<button
-													onClick={() => setActiveItem(index)}
-													className={`${styles.actionBtn} ${styles.setActive}`}
-													title="Ustaw jako aktywny"
-												>
-													<Check size={14} />
-												</button>
-												<button
-													onClick={() => toggleCrossItem(index)}
-													className={`${styles.actionBtn} ${styles.cross} ${item.status === "crossed" ? styles.active : ""
-														}`}
-													title="Wykreśl punkt"
-												>
-													{item.status === "crossed" ? (
-														<RotateCcw size={14} />
-													) : (
-														<Minus size={14} />
-													)}
-												</button>
-												<button
-													onClick={() => moveScheduleItem(index, -1)}
-													className={`${styles.actionBtn} ${styles.move}`}
-													title="Przenieś w górę"
-												>
-													<ArrowUp size={14} />
-												</button>
-												<button
-													onClick={() => moveScheduleItem(index, 1)}
-													className={`${styles.actionBtn} ${styles.move}`}
-													title="Przenieś w dół"
-												>
-													<ArrowDown size={14} />
-												</button>
-												<button
-													onClick={() => removeScheduleItem(index)}
-													className={`${styles.actionBtn} ${styles.deleteBtn}`}
-													title="Usuń punkt"
-												>
-													<X size={14} />
-												</button>
-											</div>
-										</div>
-									) : (
-										<h3
-											className={
-												item.status === "crossed" ? styles.crossed : ""
-											}
-										>
-											{item.title}
-										</h3>
-									)}
-								</div>
-							</div>
-						))}
-					</div>
-
-					{adminMode && (
-						<div className={styles.adminAddPoint}>
-							<h4>Dodaj nowy punkt</h4>
-							<form
-								onSubmit={(e) => {
-									e.preventDefault();
-									const form = e.target;
-									const time = form.time.value;
-									const title = form.title.value;
-									if (title.trim()) {
-										addScheduleItem(time, title);
-										form.reset();
-									}
-								}}
-								className={styles.addPointForm}
-							>
-								<input
-									type="text"
-									name="time"
-									placeholder="Czas (np. 15:30)"
-									className={styles.adminInput}
-								/>
-								<input
-									type="text"
-									name="title"
-									placeholder="Tytuł punktu"
-									className={styles.adminInput}
-									required
-								/>
-								<button type="submit" className={styles.addBtn}>
-									Dodaj
+							<form onSubmit={addCustomSpeaker} className={styles.controlsRow}>
+								<label className={styles.field}>
+									<span className={styles.fieldLabel}>Nowy mówca</span>
+									<input
+										type="text"
+										value={newSpeakerName}
+										onChange={(e) => setNewSpeakerName(e.target.value)}
+										placeholder="Imię i nazwisko"
+										className={styles.input}
+									/>
+								</label>
+								<label className={styles.field}>
+									<span className={styles.fieldLabel}>Klub / koło</span>
+									<input
+										type="text"
+										value={newSpeakerClub}
+										onChange={(e) => setNewSpeakerClub(e.target.value)}
+										placeholder="Opcjonalnie"
+										className={styles.input}
+									/>
+								</label>
+								<label className={styles.field}>
+									<span className={styles.fieldLabel}>Funkcja</span>
+									<input
+										type="text"
+										value={newSpeakerRole}
+										onChange={(e) => setNewSpeakerRole(e.target.value)}
+										className={styles.input}
+									/>
+								</label>
+								<button
+									type="submit"
+									className={`${styles.btn} ${styles.btnGhost}`}
+								>
+									Dodaj i wybierz
 								</button>
 							</form>
 						</div>
 					)}
-				</div>
-			</section>
+				</section>
+			)}
+
+			{/* ZAKŁADKA 2: PLANOWANI MÓWCY (zbite wiersze + wyszukiwarka + stronicowanie) */}
+			{sectionTab === "speakers" && (
+				<section className={styles.section}>
+					<div className={styles.sectionHeader}>
+						<h2 className={styles.sectionTitle}>Planowani mówcy</h2>
+						<p className={styles.subtitle}>
+							Pozostało {remainingSpeakersCount} z {plannedSpeakers.length}
+						</p>
+					</div>
+
+					<div className={styles.controls}>
+						<div className={styles.searchWrap}>
+							<Search size={16} className={styles.searchIcon} />
+							<input
+								type="search"
+								value={speakerSearch}
+								onChange={(e) => setSpeakerSearch(e.target.value)}
+								placeholder="Szukaj mówcy po nazwisku, klubie lub funkcji…"
+								className={styles.search}
+							/>
+						</div>
+
+						<div className={styles.controlsRow}>
+							<label className={styles.field}>
+								<span className={styles.fieldLabel}>Status wystąpienia</span>
+								<select
+									value={speakerStatusFilter}
+									onChange={(e) => setSpeakerStatusFilter(e.target.value)}
+									className={styles.select}
+								>
+									<option value="all">
+										Wszyscy ({plannedSpeakers.length})
+									</option>
+									<option value="active">Mówi</option>
+									<option value="waiting">Oczekuje</option>
+									<option value="done">Wystąpił</option>
+								</select>
+							</label>
+						</div>
+					</div>
+
+					{visibleSpeakers.length === 0 ? (
+						<div className={styles.empty}>
+							<h3 className={styles.emptyTitle}>Brak pasujących mówców</h3>
+							<p className={styles.emptyText}>
+								Zmień frazę wyszukiwania lub filtr statusu.
+							</p>
+						</div>
+					) : (
+						<>
+							<ul className={styles.list}>
+								{visibleSpeakers.map((speaker) => {
+									const meta =
+										SPEAKER_STATUS_META[speaker.status] ||
+										SPEAKER_STATUS_META.waiting;
+									const idx = speaker.originalIndex;
+
+									return (
+										<li
+											key={`${speaker.name}-${idx}`}
+											className={`${styles.item} ${styles.itemCompact} ${
+												styles[`item--${meta.itemMod}`]
+											}`}
+										>
+											<div className={styles.itemMain}>
+												<div className={styles.compactLine}>
+													<span className={styles.itemCategory}>
+														#{idx + 1}
+													</span>
+													{speaker.time && (
+														<span className={styles.itemMetaPart}>
+															{speaker.time}
+														</span>
+													)}
+													<strong className={styles.compactName}>
+														{speaker.name}
+													</strong>
+													{speaker.club && (
+														<span className={styles.itemMetaPart}>
+															{speaker.club}
+														</span>
+													)}
+													{speaker.role && (
+														<span className={styles.itemMetaPart}>
+															{speaker.role}
+														</span>
+													)}
+												</div>
+
+												{adminMode && isAuthorized && (
+													<div className={styles.inlineEditRow}>
+														<input
+															type="text"
+															value={speaker.club || ""}
+															onChange={(e) =>
+																editSpeaker(idx, "club", e.target.value)
+															}
+															placeholder="Klub"
+															aria-label={`Klub dla ${speaker.name}`}
+															className={styles.inputSm}
+														/>
+														<input
+															type="text"
+															value={speaker.role || ""}
+															onChange={(e) =>
+																editSpeaker(idx, "role", e.target.value)
+															}
+															placeholder="Funkcja"
+															aria-label={`Funkcja dla ${speaker.name}`}
+															className={styles.inputSm}
+														/>
+													</div>
+												)}
+											</div>
+
+											<div className={styles.compactSide}>
+												<StatusPill label={meta.label} tone={meta.tone} />
+
+												{adminMode && isAuthorized && (
+													<div className={styles.itemActions}>
+														{speaker.status !== "active" && (
+															<button
+																type="button"
+																className={`${styles.btn} ${styles.btnGhost}`}
+																onClick={() => markSpeakerActive(idx)}
+																title="Ustaw jako mówiącego"
+															>
+																<Check size={14} />
+															</button>
+														)}
+														{speaker.status !== "done" && (
+															<button
+																type="button"
+																className={`${styles.btn} ${styles.btnGhost}`}
+																onClick={() => markSpeakerDone(idx)}
+																title="Oznacz jako wystąpił"
+															>
+																<Minus size={14} />
+															</button>
+														)}
+														<button
+															type="button"
+															className={`${styles.btn} ${styles.btnDanger}`}
+															onClick={() => removeSpeaker(idx)}
+															title="Usuń z listy"
+														>
+															<Trash2 size={14} />
+														</button>
+													</div>
+												)}
+											</div>
+										</li>
+									);
+								})}
+							</ul>
+
+							{filteredPlannedSpeakers.length > visibleLimit && (
+								<div className={styles.loadMoreWrap}>
+									<button
+										type="button"
+										className={`${styles.btn} ${styles.btnGhost}`}
+										onClick={() => setVisibleLimit((prev) => prev + PAGE_SIZE)}
+									>
+										Pokaż kolejne (pozostało{" "}
+										{filteredPlannedSpeakers.length - visibleLimit})
+									</button>
+									<button
+										type="button"
+										className={`${styles.btn} ${styles.btnPrimary}`}
+										onClick={() =>
+											setVisibleLimit(filteredPlannedSpeakers.length)
+										}
+									>
+										Pokaż wszystkich ({filteredPlannedSpeakers.length})
+									</button>
+								</div>
+							)}
+						</>
+					)}
+				</section>
+			)}
+
+			{/* ZAKŁADKA 3: HARMONOGRAM */}
+			{sectionTab === "schedule" && (
+				<section className={styles.section}>
+					<div className={styles.sectionHeader}>
+						<h2 className={styles.sectionTitle}>Harmonogram posiedzenia</h2>
+						<p className={styles.subtitle}>{scheduleCountLabel}</p>
+					</div>
+
+					<div className={styles.controlsRow}>
+						<label className={styles.field}>
+							<span className={styles.fieldLabel}>Status punktu</span>
+							<select
+								value={scheduleFilter}
+								onChange={(e) => setScheduleFilter(e.target.value)}
+								className={styles.select}
+							>
+								<option value="all">Wszystkie ({schedule.length})</option>
+								<option value="active">Aktywny</option>
+								<option value="waiting">Oczekujące</option>
+								<option value="done">Zrealizowane</option>
+								<option value="crossed">Wykreślone</option>
+								<option value="disabled">Wyłączone</option>
+							</select>
+						</label>
+					</div>
+
+					{filteredSchedule.length === 0 ? (
+						<div className={styles.empty}>
+							<h3 className={styles.emptyTitle}>Brak punktów harmonogramu</h3>
+							<p className={styles.emptyText}>
+								Zmień wybrany filtr statusu lub dodaj nowy punkt obrad.
+							</p>
+						</div>
+					) : (
+						<ul className={styles.list}>
+							{filteredSchedule.map((item) => {
+								const meta =
+									SCHEDULE_STATUS_META[item.status] ||
+									SCHEDULE_STATUS_META.waiting;
+								const idx = item.originalIndex;
+
+								return (
+									<li
+										key={`${idx}-${item.title}`}
+										className={`${styles.item} ${styles.itemCompact} ${
+											styles[`item--${meta.itemMod}`]
+										}`}
+									>
+										<div className={styles.itemMain}>
+											<div className={styles.compactLine}>
+												<span className={styles.itemCategory}>#{idx + 1}</span>
+												<span className={styles.itemMetaPart}>
+													{item.time || "—"}
+												</span>
+												<strong className={styles.compactName}>
+													{item.title}
+												</strong>
+											</div>
+
+											{adminMode && isAuthorized && (
+												<div className={styles.inlineEditRow}>
+													<input
+														type="text"
+														value={item.time || ""}
+														onChange={(e) =>
+															handleScheduleFieldChange(
+																idx,
+																"time",
+																e.target.value,
+															)
+														}
+														placeholder="Godz."
+														aria-label={`Godzina punktu ${idx + 1}`}
+														className={styles.inputTime}
+													/>
+													<input
+														type="text"
+														value={item.title || ""}
+														onChange={(e) =>
+															handleScheduleFieldChange(
+																idx,
+																"title",
+																e.target.value,
+															)
+														}
+														placeholder="Treść punktu"
+														aria-label={`Treść punktu ${idx + 1}`}
+														className={styles.inputGrow}
+													/>
+												</div>
+											)}
+										</div>
+
+										<div className={styles.compactSide}>
+											<StatusPill label={meta.label} tone={meta.tone} />
+
+											{adminMode && isAuthorized && (
+												<div className={styles.itemActions}>
+													<button
+														type="button"
+														className={`${styles.btn} ${styles.btnGhost}`}
+														onClick={() => setActiveItem(idx)}
+														title="Ustaw jako aktywny"
+													>
+														<Check size={14} />
+													</button>
+													<button
+														type="button"
+														className={`${styles.btn} ${styles.btnGhost}`}
+														onClick={() => moveScheduleItem(idx, -1)}
+														disabled={idx === 0}
+														title="Przesuń w górę"
+													>
+														<ArrowUp size={14} />
+													</button>
+													<button
+														type="button"
+														className={`${styles.btn} ${styles.btnGhost}`}
+														onClick={() => moveScheduleItem(idx, 1)}
+														disabled={idx === schedule.length - 1}
+														title="Przesuń w dół"
+													>
+														<ArrowDown size={14} />
+													</button>
+													<button
+														type="button"
+														className={`${styles.btn} ${styles.btnGhost}`}
+														onClick={() => toggleCrossItem(idx)}
+														title="Wykreśl / przywróć"
+													>
+														<X size={14} />
+													</button>
+													<button
+														type="button"
+														className={`${styles.btn} ${styles.btnDanger}`}
+														onClick={() => removeScheduleItem(idx)}
+														title="Usuń punkt"
+													>
+														<Trash2 size={14} />
+													</button>
+												</div>
+											)}
+										</div>
+									</li>
+								);
+							})}
+						</ul>
+					)}
+
+					{adminMode && isAuthorized && (
+						<form
+							className={styles.scheduleAddRow}
+							onSubmit={(e) => {
+								e.preventDefault();
+								addScheduleItem(newPointTime, newPointTitle);
+								setNewPointTime("");
+								setNewPointTitle("");
+							}}
+						>
+							<label className={styles.field}>
+								<span className={styles.fieldLabel}>Godzina</span>
+								<input
+									type="text"
+									value={newPointTime}
+									onChange={(e) => setNewPointTime(e.target.value)}
+									placeholder="np. 14:30"
+									className={styles.inputTime}
+								/>
+							</label>
+							<label className={`${styles.field} ${styles.fieldGrow}`}>
+								<span className={styles.fieldLabel}>Nowy punkt obrad</span>
+								<input
+									type="text"
+									value={newPointTitle}
+									onChange={(e) => setNewPointTitle(e.target.value)}
+									placeholder="Wpisz treść punktu harmonogramu…"
+									className={styles.input}
+								/>
+							</label>
+							<button
+								type="submit"
+								className={`${styles.btn} ${styles.btnPrimary}`}
+							>
+								Dodaj punkt
+							</button>
+						</form>
+					)}
+				</section>
+			)}
 		</div>
 	);
 }

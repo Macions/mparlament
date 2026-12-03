@@ -1,5 +1,6 @@
 import { useLocation } from "react-router-dom";
 
+import { SocketProvider } from "../socket/SocketProvider"; // dopasuj ścieżkę do lokalizacji App.jsx
 import { NotificationsProvider } from "../features/notifications/NotificationsContext";
 import NotificationsModal from "../features/notifications/NotificationsModal";
 import NotificationsToast from "../features/notifications/NotificationsToast";
@@ -38,20 +39,22 @@ export default function App() {
 	if (maintenance) return <MaintenancePage message={message} until={until} />;
 
 	return (
-		<NotificationsProvider>
-			{isLoginPage ? (
-				<div className="app">
-					<AppRoutes />
-				</div>
-			) : (
-				<div className="app">
-					<AppLayout>
+		<SocketProvider>
+			<NotificationsProvider>
+				{isLoginPage ? (
+					<div className="app">
 						<AppRoutes />
-					</AppLayout>
-				</div>
-			)}
-			<NotificationsModal />
-			<NotificationsToast />
-		</NotificationsProvider>
+					</div>
+				) : (
+					<div className="app">
+						<AppLayout>
+							<AppRoutes />
+						</AppLayout>
+					</div>
+				)}
+				<NotificationsModal />
+				<NotificationsToast />
+			</NotificationsProvider>
+		</SocketProvider>
 	);
 }
