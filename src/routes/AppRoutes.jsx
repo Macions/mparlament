@@ -71,10 +71,10 @@ export default function AppRoutes() {
 
 				<Route path="/uchwaly" element={<Resolutions />} />
 				<Route path="/zloz-uchwale" element={<SubmitResolution />} />
+				<Route path="/koordynacja" element={<Coordination />} />
 
 				<Route element={<AdminRoute />}>
 					<Route path="/frekwencja" element={<Attendance />} />
-					<Route path="/koordynacja" element={<Coordination />} />
 				</Route>
 
 				<Route path="/:slug" element={<ResolutionDetails />} />

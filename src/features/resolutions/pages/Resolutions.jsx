@@ -107,7 +107,8 @@ export default function Resolutions() {
 	const [sessions, setSessions] = useState([]);
 	const [users, setUsers] = useState([]);
 	const [selectedSessionId, setSelectedSessionId] = useState("all");
-	const [statusFilter, setStatusFilter] = useState("all");
+	// "proceeding" | "all" | "accepted" | "rejected" | "pending"
+	const [statusFilter, setStatusFilter] = useState("proceeding");
 	const [search, setSearch] = useState("");
 	const [sortBy, setSortBy] = useState("newest");
 	const [loading, setLoading] = useState(true);
@@ -175,6 +176,28 @@ export default function Resolutions() {
 		}
 	}, [location.pathname]);
 
+	// Aktywne posiedzenie = posiedzenie zawierające przynajmniej jedną uchwałę w statusie "pending"
+	const activeSessionId = useMemo(() => {
+		const pendingSessionIds = resolutions
+			.filter((r) => r.status === "pending" && r.sessionId != null)
+			.map((r) => Number(r.sessionId));
+
+		if (pendingSessionIds.length > 0) {
+			return Math.max(...pendingSessionIds);
+		}
+
+		if (sessions.length > 0) {
+			return Math.max(...sessions.map((s) => Number(s.id ?? 0)));
+		}
+
+		return null;
+	}, [resolutions, sessions]);
+
+	const proceedingResolutions = useMemo(() => {
+		if (activeSessionId == null) return [];
+		return resolutions.filter((r) => Number(r.sessionId) === activeSessionId);
+	}, [resolutions, activeSessionId]);
+
 	const sessionNameById = useMemo(() => {
 		const map = new Map();
 		sessions.forEach((s) => map.set(s.id, s.name));
@@ -185,6 +208,29 @@ export default function Resolutions() {
 		if (sessionId == null) return "Bez posiedzenia";
 		return sessionNameById.get(sessionId) ?? "Nieznane posiedzenie";
 	};
+
+	// Numerowanie 01, 02, ... w ramach każdego posiedzenia: najstarsza = 01
+	const sessionNumberByResolutionId = useMemo(() => {
+		const bySession = new Map();
+		resolutions.forEach((r) => {
+			const key = r.sessionId ?? "none";
+			if (!bySession.has(key)) bySession.set(key, []);
+			bySession.get(key).push(r);
+		});
+
+		const numberMap = new Map();
+		bySession.forEach((items) => {
+			const sortedOldestFirst = [...items].sort(
+				(a, b) =>
+					(a.createdAt ?? "").localeCompare(b.createdAt ?? "") ||
+					Number(a.id ?? 0) - Number(b.id ?? 0),
+			);
+			sortedOldestFirst.forEach((r, idx) => {
+				numberMap.set(r.id, String(idx + 1).padStart(2, "0"));
+			});
+		});
+		return numberMap;
+	}, [resolutions]);
 
 	const { usersById, usersByName } = useMemo(() => {
 		const byId = new Map();
@@ -198,6 +244,7 @@ export default function Resolutions() {
 
 	const statusCounts = useMemo(() => {
 		const acc = {
+			proceeding: proceedingResolutions.length,
 			all: resolutions.length,
 			accepted: 0,
 			rejected: 0,
@@ -207,51 +254,79 @@ export default function Resolutions() {
 			if (r.status in acc) acc[r.status] += 1;
 		});
 		return acc;
-	}, [resolutions]);
+	}, [resolutions, proceedingResolutions]);
 
 	const filteredResolutions = useMemo(() => {
 		const q = search.trim().toLowerCase();
 
 		const filtered = resolutions.filter((r) => {
-			if (
+			if (statusFilter === "proceeding") {
+				if (activeSessionId == null || Number(r.sessionId) !== activeSessionId) {
+					return false;
+				}
+			} else if (
 				selectedSessionId !== "all" &&
-				r.sessionId !== Number(selectedSessionId)
+				Number(r.sessionId) !== Number(selectedSessionId)
 			) {
 				return false;
 			}
-			if (statusFilter !== "all" && r.status !== statusFilter) {
+
+			if (
+				statusFilter !== "proceeding" &&
+				statusFilter !== "all" &&
+				r.status !== statusFilter
+			) {
 				return false;
 			}
+
 			if (q) {
+				const num = sessionNumberByResolutionId.get(r.id) ?? "";
 				const authorClub = getAuthorClub(r, usersById, usersByName) ?? "";
 				const hay =
-					`${r.title ?? ""} ${r.author ?? ""} ${authorClub} ${r.party ?? ""} ${r.club ?? ""}`.toLowerCase();
+					`${num} ${r.title ?? ""} ${r.author ?? ""} ${authorClub} ${r.party ?? ""} ${r.club ?? ""}`.toLowerCase();
 				if (!hay.includes(q)) return false;
 			}
 			return true;
 		});
 
 		const sorted = [...filtered].sort((a, b) => {
+			const numA = Number(sessionNumberByResolutionId.get(a.id) ?? 0);
+			const numB = Number(sessionNumberByResolutionId.get(b.id) ?? 0);
+			const dateDiff = (a.createdAt ?? "").localeCompare(b.createdAt ?? "");
+			const idDiff = Number(a.id ?? 0) - Number(b.id ?? 0);
+
 			switch (sortBy) {
+				case "number":
+					return numA - numB || dateDiff || idDiff;
 				case "oldest":
-					return (a.createdAt ?? "").localeCompare(b.createdAt ?? "");
+					return dateDiff || numA - numB || idDiff;
 				case "author":
-					return (a.author ?? "").localeCompare(b.author ?? "", "pl");
+					return (
+						(a.author ?? "").localeCompare(b.author ?? "", "pl") ||
+						numA - numB ||
+						idDiff
+					);
 				case "status":
-					return (a.status ?? "").localeCompare(b.status ?? "");
+					return (
+						(a.status ?? "").localeCompare(b.status ?? "") ||
+						numA - numB ||
+						idDiff
+					);
 				case "newest":
 				default:
-					return (b.createdAt ?? "").localeCompare(a.createdAt ?? "");
+					return -dateDiff || numB - numA || -idDiff;
 			}
 		});
 
 		return sorted;
 	}, [
 		resolutions,
+		activeSessionId,
 		selectedSessionId,
 		statusFilter,
 		search,
 		sortBy,
+		sessionNumberByResolutionId,
 		usersById,
 		usersByName,
 	]);
@@ -298,7 +373,7 @@ export default function Resolutions() {
 					<input
 						type="search"
 						className={styles.search}
-						placeholder="Szukaj po tytule, autorze, klubie…"
+						placeholder="Szukaj po numerze, tytule, autorze, klubie…"
 						value={search}
 						onChange={(e) => setSearch(e.target.value)}
 						aria-label="Szukaj uchwał"
@@ -310,7 +385,12 @@ export default function Resolutions() {
 						<span className={styles.fieldLabel}>Posiedzenie</span>
 						<select
 							className={styles.select}
-							value={selectedSessionId}
+							value={
+								statusFilter === "proceeding"
+									? (activeSessionId ?? "all")
+									: selectedSessionId
+							}
+							disabled={statusFilter === "proceeding"}
 							onChange={(e) => setSelectedSessionId(e.target.value)}
 						>
 							<option value="all">Wszystkie</option>
@@ -332,6 +412,7 @@ export default function Resolutions() {
 						>
 							<option value="newest">Najnowsze</option>
 							<option value="oldest">Najstarsze</option>
+							<option value="number">Numer uchwały (01 → …)</option>
 							<option value="author">Autor (A–Z)</option>
 							<option value="status">Status</option>
 						</select>
@@ -340,6 +421,7 @@ export default function Resolutions() {
 
 				<nav className={styles.statusTabs} aria-label="Filtr statusu">
 					{[
+						{ key: "proceeding", label: "Procedowane" },
 						{ key: "all", label: "Wszystkie" },
 						{ key: "accepted", label: "Przyjęte" },
 						{ key: "rejected", label: "Odrzucone" },
@@ -348,11 +430,15 @@ export default function Resolutions() {
 						<button
 							key={t.key}
 							type="button"
-							className={`${styles.statusTab} ${
-								statusFilter === t.key ? styles.statusTabActive : ""
-							}`}
+							className={`${styles.statusTab} ${statusFilter === t.key ? styles.statusTabActive : ""
+								}`}
 							aria-pressed={statusFilter === t.key}
-							onClick={() => setStatusFilter(t.key)}
+							onClick={() => {
+								setStatusFilter(t.key);
+								if (t.key === "all") {
+									setSelectedSessionId("all");
+								}
+							}}
 						>
 							<span>{t.label}</span>
 							<span className={styles.statusTabCount}>
@@ -397,6 +483,10 @@ export default function Resolutions() {
 
 							<ul className={styles.list}>
 								{items.map((resolution) => {
+									const sessionNum =
+										sessionNumberByResolutionId.get(resolution.id) ??
+										resolution.sessionNumber ??
+										"—";
 									const clubBadge = getClubLabel(resolution);
 									const authorClub = getAuthorClub(
 										resolution,
@@ -407,12 +497,14 @@ export default function Resolutions() {
 									return (
 										<li
 											key={resolution.id}
-											className={`${styles.item} ${
-												styles[`item--${resolution.status}`] ?? ""
-											}`}
+											className={`${styles.item} ${styles[`item--${resolution.status}`] ?? ""
+												}`}
 										>
 											<div className={styles.itemMain}>
 												<div className={styles.itemMeta}>
+													<span className={styles.itemNumber}>
+														Nr {sessionNum}
+													</span>
 													{clubBadge && (
 														<span className={styles.itemClub}>{clubBadge}</span>
 													)}
