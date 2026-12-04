@@ -524,3 +524,11 @@
 	color: #2f5c3a;
 	font-size: 14px;
 }
+.rosterExcluded {
+	opacity: 0.72;
+}
+
+.pillExcluded {
+	color: #8a2f24;
+	background: #f4e6e2;
+}

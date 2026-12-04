@@ -24,6 +24,105 @@ function formatCountdown(remainingSec) {
 	return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
+function extractUserId(entry) {
+	if (entry == null) return null;
+	if (typeof entry === "string" || typeof entry === "number") {
+		return String(entry);
+	}
+	const rawId =
+		entry.id ??
+		entry.userId ??
+		entry.user_id ??
+		entry.memberId ??
+		entry.user?.id;
+	return rawId != null ? String(rawId) : null;
+}
+
+function isEntryExcluded(entry, excludedIdSet) {
+	if (!entry || typeof entry !== "object") {
+		return entry != null && excludedIdSet.has(String(entry));
+	}
+	if (
+		entry.isExcluded === true ||
+		entry.is_excluded === true ||
+		entry.excluded === true ||
+		entry.status === "excluded" ||
+		entry.vote === "excluded"
+	) {
+		return true;
+	}
+	const id = extractUserId(entry);
+	return id != null && excludedIdSet.has(id);
+}
+
+function collectExcludedIds(votingObj) {
+	const set = new Set();
+	if (!votingObj || typeof votingObj !== "object") return set;
+
+	const sources = [
+		votingObj.excludedUsers,
+		votingObj.excluded_users,
+		votingObj.excludedMembers,
+		votingObj.excluded_members,
+		votingObj.excludedUserIds,
+		votingObj.excluded_user_ids,
+		votingObj.excludedIds,
+		votingObj.excluded,
+	];
+
+	for (const src of sources) {
+		if (!Array.isArray(src)) continue;
+		for (const item of src) {
+			const id = extractUserId(item);
+			if (id != null) set.add(id);
+		}
+	}
+
+	return set;
+}
+
+function mergeRosterWithExcluded(
+	baseUsers = [],
+	excludedSources = [],
+	excludedIdSet = new Set(),
+) {
+	const map = new Map();
+
+	for (const u of baseUsers) {
+		if (!u) continue;
+		const id = extractUserId(u);
+		if (!id) continue;
+		map.set(id, {
+			...u,
+			id: u.id ?? u.userId ?? id,
+			name: u.name ?? u.fullName ?? u.user?.name ?? `Użytkownik ${id}`,
+			excluded: isEntryExcluded(u, excludedIdSet),
+		});
+	}
+
+	for (const src of excludedSources) {
+		if (!Array.isArray(src)) continue;
+		for (const item of src) {
+			const id = extractUserId(item);
+			if (!id) continue;
+			const existing = map.get(id);
+			if (existing) {
+				map.set(id, { ...existing, excluded: true });
+			} else if (typeof item === "object" && item !== null) {
+				map.set(id, {
+					...item,
+					id: item.id ?? item.userId ?? id,
+					name:
+						item.name ?? item.fullName ?? item.user?.name ?? `Użytkownik ${id}`,
+					excluded: true,
+				});
+			}
+		}
+	}
+
+	return Array.from(map.values());
+}
+
 function Stat({ label, value, accent = false }) {
 	return (
 		<div className={`${styles.statBox} ${accent ? styles.statBoxAccent : ""}`}>
@@ -89,7 +188,9 @@ export default function LiveVoting() {
 
 	const endTs = voting?.endTime ? new Date(voting.endTime).getTime() : 0;
 	const hasEndTs = Number.isFinite(endTs) && endTs > 0;
-	const remainingSec = hasEndTs ? Math.max(0, Math.floor((endTs - now) / 1000)) : 0;
+	const remainingSec = hasEndTs
+		? Math.max(0, Math.floor((endTs - now) / 1000))
+		: 0;
 	const isLive =
 		Boolean(voting) &&
 		voting.status !== "finished" &&
@@ -116,13 +217,23 @@ export default function LiveVoting() {
 		setVoting((prev) =>
 			prev
 				? {
-					...prev,
-					status: data.status ?? prev.status,
-					endTime: data.endTime ?? data.end_time ?? prev.endTime,
-					votesFor: data.votesFor ?? prev.votesFor,
-					votesAgainst: data.votesAgainst ?? prev.votesAgainst,
-					abstained: data.abstained ?? prev.abstained,
-				}
+						...prev,
+						status: data.status ?? prev.status,
+						endTime: data.endTime ?? data.end_time ?? prev.endTime,
+						votesFor: data.votesFor ?? prev.votesFor,
+						votesAgainst: data.votesAgainst ?? prev.votesAgainst,
+						abstained: data.abstained ?? prev.abstained,
+						excludedUsers:
+							data.excludedUsers ?? data.excluded_users ?? prev.excludedUsers,
+						excludedMembers:
+							data.excludedMembers ??
+							data.excluded_members ??
+							prev.excludedMembers,
+						excludedUserIds:
+							data.excludedUserIds ??
+							data.excluded_user_ids ??
+							prev.excludedUserIds,
+					}
 				: prev,
 		);
 
@@ -185,7 +296,7 @@ export default function LiveVoting() {
 				setUserId(userData.id);
 				setIsAdmin(
 					userData.role === "admin" ||
-					userData.permissions?.includes("MANAGE_VOTINGS") === true,
+						userData.permissions?.includes("MANAGE_VOTINGS") === true,
 				);
 			} catch {
 				// ignoruj błąd pobierania profilu
@@ -296,10 +407,10 @@ export default function LiveVoting() {
 			setVoting((prev) =>
 				prev
 					? {
-						...prev,
-						status: data.status || "finished",
-						endTime: data.endTime || new Date().toISOString(),
-					}
+							...prev,
+							status: data.status || "finished",
+							endTime: data.endTime || new Date().toISOString(),
+						}
 					: prev,
 			);
 			setExtendOpen(false);
@@ -355,7 +466,9 @@ export default function LiveVoting() {
 			const refreshRes = await fetch(`/api/votings/${voting.id}`, {
 				headers: token ? { Authorization: `Bearer ${token}` } : {},
 			});
-			const refreshed = refreshRes.ok ? await refreshRes.json().catch(() => null) : null;
+			const refreshed = refreshRes.ok
+				? await refreshRes.json().catch(() => null)
+				: null;
 
 			const updatedEnd =
 				refreshed?.endTime ??
@@ -369,7 +482,8 @@ export default function LiveVoting() {
 			setNow(Date.now());
 			setVoting((prev) => {
 				if (!prev) return prev;
-				const nextObj = refreshed && typeof refreshed === "object" ? refreshed : prev;
+				const nextObj =
+					refreshed && typeof refreshed === "object" ? refreshed : prev;
 				return {
 					...nextObj,
 					title: nextObj.title || prev.title,
@@ -386,17 +500,71 @@ export default function LiveVoting() {
 		}
 	};
 
+	const excludedIdSet = useMemo(() => collectExcludedIds(voting), [voting]);
+
+	const singleRoster = useMemo(() => {
+		return mergeRosterWithExcluded(
+			eligibleUsers,
+			[
+				voting?.excludedUsers,
+				voting?.excluded_users,
+				voting?.excludedMembers,
+				voting?.excluded_members,
+			],
+			excludedIdSet,
+		);
+	}, [eligibleUsers, voting, excludedIdSet]);
+
+	const excludedCount = useMemo(
+		() => singleRoster.filter((p) => p.excluded).length,
+		[singleRoster],
+	);
+
+	const effectiveEligibleCount = useMemo(() => {
+		if (singleRoster.length > 0) {
+			return singleRoster.filter((p) => !p.excluded).length;
+		}
+		return Math.max(0, totalEligible - excludedIdSet.size);
+	}, [singleRoster, totalEligible, excludedIdSet]);
+
+	const effectiveVotedCount = useMemo(() => {
+		if (votedUsers.length > 0) {
+			return votedUsers.filter((v) => !isEntryExcluded(v, excludedIdSet))
+				.length;
+		}
+		return votedCount;
+	}, [votedUsers, votedCount, excludedIdSet]);
+
 	const voterTurnout = useMemo(() => {
-		if (totalEligible <= 0) return 0;
-		return Math.round((votedCount / totalEligible) * 100);
-	}, [votedCount, totalEligible]);
+		if (effectiveEligibleCount <= 0) return 0;
+		return Math.min(
+			100,
+			Math.round((effectiveVotedCount / effectiveEligibleCount) * 100),
+		);
+	}, [effectiveVotedCount, effectiveEligibleCount]);
 
 	const batchAggregate = useMemo(() => {
 		if (!isBatch) return null;
 		const entries = Object.values(perQuestion);
 		if (entries.length === 0) return null;
-		const totalVotes = entries.reduce((sum, e) => sum + (e.votedCount || 0), 0);
-		const totalSlots = entries.reduce((sum, e) => sum + (e.totalEligible || 0), 0);
+
+		let totalVotes = 0;
+		let totalSlots = 0;
+
+		for (const e of entries) {
+			const voters = Array.isArray(e.voters) ? e.voters : [];
+			if (voters.length > 0) {
+				const activeVoters = voters.filter(
+					(v) => !isEntryExcluded(v, excludedIdSet),
+				);
+				totalVotes += activeVoters.filter((v) => Boolean(v.vote)).length;
+				totalSlots += activeVoters.length;
+			} else {
+				totalVotes += e.votedCount || 0;
+				totalSlots += Math.max(0, (e.totalEligible || 0) - excludedIdSet.size);
+			}
+		}
+
 		const qCount = questions.length || 1;
 		return {
 			totalVotes,
@@ -404,7 +572,7 @@ export default function LiveVoting() {
 			avgEligible: Math.round(totalSlots / qCount),
 			turnout: totalSlots > 0 ? Math.round((totalVotes / totalSlots) * 100) : 0,
 		};
-	}, [isBatch, perQuestion, questions.length]);
+	}, [isBatch, perQuestion, questions.length, excludedIdSet]);
 
 	if (loading) {
 		return (
@@ -445,7 +613,9 @@ export default function LiveVoting() {
 		<div className={styles.page}>
 			<header className={styles.topbar}>
 				<div className={styles.topbarMain}>
-					<p className={styles.eyebrow}>Parlament Młodych RP · Podgląd na żywo</p>
+					<p className={styles.eyebrow}>
+						Parlament Młodych RP · Podgląd na żywo
+					</p>
 					<h1 className={styles.title}>{voting.title}</h1>
 					{voting.description && (
 						<p className={styles.desc}>{voting.description}</p>
@@ -539,7 +709,9 @@ export default function LiveVoting() {
 											className={styles.inputSm}
 											value={extendMinutes}
 											onChange={(e) =>
-												setExtendMinutes(Math.max(1, Number(e.target.value) || 1))
+												setExtendMinutes(
+													Math.max(1, Number(e.target.value) || 1),
+												)
 											}
 										/>
 									</label>
@@ -582,11 +754,18 @@ export default function LiveVoting() {
 						{!isBatch && (
 							<>
 								<div className={styles.statGrid}>
-									<Stat label="Uprawnionych" value={totalEligible} />
-									<Stat label="Zagłosowało" value={votedCount} accent />
+									<Stat label="Uprawnionych" value={effectiveEligibleCount} />
+									<Stat
+										label="Zagłosowało"
+										value={effectiveVotedCount}
+										accent
+									/>
 									<Stat
 										label="Brak głosu"
-										value={Math.max(0, totalEligible - votedCount)}
+										value={Math.max(
+											0,
+											effectiveEligibleCount - effectiveVotedCount,
+										)}
 									/>
 									<Stat label="Frekwencja" value={`${voterTurnout}%`} />
 								</div>
@@ -600,7 +779,9 @@ export default function LiveVoting() {
 									<Stat label="Pytań" value={questions.length} />
 									<Stat
 										label="Uprawnionych / pytanie"
-										value={batchAggregate?.avgEligible ?? totalEligible}
+										value={
+											batchAggregate?.avgEligible ?? effectiveEligibleCount
+										}
 									/>
 									<Stat
 										label="Głosów razem"
@@ -624,33 +805,52 @@ export default function LiveVoting() {
 					<div className={styles.sectionHeader}>
 						<h2 className={styles.sectionTitle}>Lista uprawnionych</h2>
 						<span className={styles.countBadge}>
-							{votedUsers.length} / {eligibleUsers.length}
+							{effectiveVotedCount} / {effectiveEligibleCount}
+							{excludedCount > 0 ? ` · ${excludedCount} wykl.` : ""}
 						</span>
 					</div>
 
 					<div className={styles.card}>
-						{eligibleUsers.length === 0 ? (
+						{singleRoster.length === 0 ? (
 							<p className={styles.emptyInline}>
 								Brak listy uprawnionych do wyświetlenia.
 							</p>
 						) : (
 							<ul className={styles.rosterList}>
-								{eligibleUsers.map((person) => {
-									const hasVoted = votedUsers.some(
-										(v) => String(v.id) === String(person.id),
-									);
+								{singleRoster.map((person) => {
+									const isExcluded = Boolean(person.excluded);
+									const hasVoted =
+										!isExcluded &&
+										votedUsers.some((v) => String(v.id) === String(person.id));
+
+									const rowModifier = isExcluded
+										? styles.rosterExcluded || styles.rosterPending
+										: hasVoted
+											? styles.rosterVoted
+											: styles.rosterPending;
+
+									const pillModifier = isExcluded
+										? styles.pillExcluded ||
+											styles.pillBad ||
+											styles.pillNeutral
+										: hasVoted
+											? styles.pillOk
+											: styles.pillNeutral;
+
+									const statusLabel = isExcluded
+										? "Wykluczona"
+										: hasVoted
+											? "Zagłosował"
+											: "Nie zagłosował";
+
 									return (
 										<li
 											key={person.id}
-											className={`${styles.rosterRow} ${hasVoted ? styles.rosterVoted : styles.rosterPending
-												}`}
+											className={`${styles.rosterRow} ${rowModifier}`}
 										>
 											<span className={styles.rosterName}>{person.name}</span>
-											<span
-												className={`${styles.pill} ${hasVoted ? styles.pillOk : styles.pillNeutral
-													}`}
-											>
-												{hasVoted ? "Zagłosował" : "Nie zagłosował"}
+											<span className={`${styles.pill} ${pillModifier}`}>
+												{statusLabel}
 											</span>
 										</li>
 									);
@@ -675,7 +875,35 @@ export default function LiveVoting() {
 								turnout: 0,
 								voters: [],
 							};
-							const voters = stats.voters || [];
+							const voters = mergeRosterWithExcluded(
+								stats.voters || [],
+								[
+									voting?.excludedUsers,
+									voting?.excluded_users,
+									voting?.excludedMembers,
+									voting?.excluded_members,
+								],
+								excludedIdSet,
+							);
+							const activeQuestionVoters = voters.filter((v) => !v.excluded);
+							const qEligibleCount =
+								activeQuestionVoters.length > 0
+									? activeQuestionVoters.length
+									: Math.max(
+											0,
+											(stats.totalEligible ?? 0) - excludedIdSet.size,
+										);
+							const qVotedCount =
+								activeQuestionVoters.length > 0
+									? activeQuestionVoters.filter((v) => Boolean(v.vote)).length
+									: (stats.votedCount ?? 0);
+							const qTurnout =
+								qEligibleCount > 0
+									? Math.min(
+											100,
+											Math.round((qVotedCount / qEligibleCount) * 100),
+										)
+									: 0;
 
 							return (
 								<article key={q.id} className={styles.card}>
@@ -695,46 +923,62 @@ export default function LiveVoting() {
 									</div>
 
 									<div className={styles.statGridCompact}>
-										<Stat label="Zagłosowało" value={stats.votedCount} accent />
+										<Stat label="Zagłosowało" value={qVotedCount} accent />
 										<Stat
 											label="Brak głosu"
-											value={Math.max(
-												0,
-												(stats.totalEligible ?? 0) - (stats.votedCount ?? 0),
-											)}
+											value={Math.max(0, qEligibleCount - qVotedCount)}
 										/>
-										<Stat label="Frekwencja" value={`${stats.turnout ?? 0}%`} />
+										<Stat label="Frekwencja" value={`${qTurnout}%`} />
 									</div>
 
-									<ProgressBar value={stats.turnout ?? 0} />
+									<ProgressBar value={qTurnout} />
 
 									{voters.length > 0 && (
 										<details className={styles.details}>
 											<summary className={styles.detailsSummary}>
 												<span>Lista głosujących</span>
 												<span className={styles.countBadge}>
-													{voters.filter((v) => Boolean(v.vote)).length} /{" "}
-													{voters.length}
+													{qVotedCount} / {qEligibleCount}
 												</span>
 											</summary>
 
 											<ul className={styles.rosterList}>
 												{voters.map((voter) => {
-													const voted = Boolean(voter.vote);
+													const isExcluded = Boolean(voter.excluded);
+													const voted = !isExcluded && Boolean(voter.vote);
+
+													const rowModifier = isExcluded
+														? styles.rosterExcluded || styles.rosterPending
+														: voted
+															? styles.rosterVoted
+															: styles.rosterPending;
+
+													const pillModifier = isExcluded
+														? styles.pillExcluded ||
+															styles.pillBad ||
+															styles.pillNeutral
+														: voted
+															? styles.pillOk
+															: styles.pillNeutral;
+
+													const statusLabel = isExcluded
+														? "Wykluczona"
+														: voted
+															? "Zagłosował"
+															: "Brak głosu";
+
 													return (
 														<li
 															key={voter.id}
-															className={`${styles.rosterRow} ${voted ? styles.rosterVoted : styles.rosterPending
-																}`}
+															className={`${styles.rosterRow} ${rowModifier}`}
 														>
 															<span className={styles.rosterName}>
 																{voter.name}
 															</span>
 															<span
-																className={`${styles.pill} ${voted ? styles.pillOk : styles.pillNeutral
-																	}`}
+																className={`${styles.pill} ${pillModifier}`}
 															>
-																{voted ? "Zagłosował" : "Brak głosu"}
+																{statusLabel}
 															</span>
 														</li>
 													);
