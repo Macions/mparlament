@@ -1,7 +1,6 @@
 import React, { useEffect, useState, useCallback, useMemo } from "react";
 import { Link } from "react-router-dom";
 import styles from "./VotingList.module.css";
-import BackButton from "../../../components/PageBack";
 
 /* ─── Helpers ─── */
 
@@ -62,6 +61,63 @@ function getVoteStatus(vote, now = Date.now()) {
 	return "finished";
 }
 
+function formatChoiceLabel(choice) {
+	switch (choice) {
+		case "for":
+			return "ZA";
+		case "against":
+			return "PRZECIW";
+		case "abstain":
+		case "abstained":
+			return "WSTRZYMANIE";
+		default:
+			return null;
+	}
+}
+
+function hasUserVoted(vote, currentUserId = null) {
+	if (!vote) return false;
+	if (
+		vote.hasVoted === true ||
+		vote.has_voted === true ||
+		vote.voted === true ||
+		vote.alreadyVoted === true ||
+		vote.already_voted === true
+	) {
+		return true;
+	}
+	if (vote.myVote != null || vote.my_vote != null || vote.userVote != null) {
+		return true;
+	}
+	if (Array.isArray(vote.myAnswers) && vote.myAnswers.length > 0) {
+		return true;
+	}
+	if (Array.isArray(vote.my_answers) && vote.my_answers.length > 0) {
+		return true;
+	}
+	if (currentUserId != null && Array.isArray(vote.votedUserIds)) {
+		return vote.votedUserIds.map(String).includes(String(currentUserId));
+	}
+	if (currentUserId != null && Array.isArray(vote.voted_user_ids)) {
+		return vote.voted_user_ids.map(String).includes(String(currentUserId));
+	}
+	return false;
+}
+
+function getUserVoteBadgeText(vote) {
+	const rawChoice =
+		vote?.myVote ?? vote?.my_vote ?? vote?.userVote ?? vote?.user_vote ?? null;
+	const formatted = formatChoiceLabel(rawChoice);
+	if (formatted) {
+		return `Zagłosowano · ${formatted}`;
+	}
+	const answers = vote?.myAnswers ?? vote?.my_answers;
+	if (Array.isArray(answers) && answers.length > 0) {
+		return `Zagłosowano (${answers.length})`;
+	}
+	return "Zagłosowano";
+}
+
 function formatTime(seconds) {
 	if (seconds <= 0) return "0s";
 	const days = Math.floor(seconds / 86400);
@@ -107,6 +163,150 @@ function getCategoryLabel(category) {
 	return labels[category] || category || "Inne";
 }
 
+function parseJsonArray(val, fallback = []) {
+	if (Array.isArray(val)) return val;
+	if (typeof val === "string") {
+		const trimmed = val.trim();
+		if (!trimmed) return fallback;
+		try {
+			const parsed = JSON.parse(trimmed);
+			return Array.isArray(parsed) ? parsed : fallback;
+		} catch {
+			return fallback;
+		}
+	}
+	return fallback;
+}
+
+function getVoteAccessType(vote) {
+	return (
+		vote?.recipientsType ??
+		vote?.recipients_type ??
+		vote?.accessType ??
+		vote?.access_type ??
+		vote?.eligibility ??
+		vote?.visibility ??
+		vote?.audience ??
+		"all"
+	);
+}
+
+function normalizePerson(item, index = 0) {
+	if (!item) return null;
+	if (typeof item === "string" || typeof item === "number") {
+		const id = String(item);
+		return {
+			id,
+			name: `Użytkownik #${id}`,
+			club: "",
+			role: "",
+		};
+	}
+
+	const rawId =
+		item.userId ??
+		item.user_id ??
+		item.parliamentarianId ??
+		item.parliamentarian_id ??
+		item.id ??
+		`person_${index}`;
+
+	const fullName =
+		item.name ||
+		item.fullName ||
+		item.full_name ||
+		[item.firstName || item.first_name, item.lastName || item.last_name]
+			.filter(Boolean)
+			.join(" ")
+			.trim() ||
+		item.username ||
+		`Użytkownik #${rawId}`;
+
+	const club =
+		item.club ||
+		item.clubName ||
+		item.club_name ||
+		item.faction ||
+		"";
+
+	const role =
+		item.role ||
+		(Array.isArray(item.functions) && item.functions.length > 0
+			? item.functions.join(", ")
+			: item.function || "");
+
+	return {
+		id: String(rawId),
+		name: fullName,
+		club: String(club),
+		role: String(role),
+	};
+}
+
+function canUserVote(vote, user, presentUserIds, isAdmin) {
+	if (!vote) return false;
+	if (isAdmin) return true;
+
+	const uid = user?.id != null ? String(user.id) : null;
+	const excluded = parseJsonArray(
+		vote.excludedUsers ??
+		vote.excluded_users ??
+		vote.excludedIds ??
+		vote.excluded_ids,
+	).map(String);
+
+	if (uid != null && excluded.includes(uid)) {
+		return false;
+	}
+
+	const accessType = getVoteAccessType(vote);
+	if (accessType === "all" || accessType === "public") {
+		return true;
+	}
+
+	if (Array.isArray(vote.eligibleUsers)) {
+		if (!uid) return false;
+		return vote.eligibleUsers.some((person) => {
+			const pid =
+				typeof person === "object" && person !== null
+					? (person.id ?? person.userId ?? person.user_id)
+					: person;
+			return pid != null && String(pid) === uid;
+		});
+	}
+
+	if (accessType === "session_present") {
+		if (presentUserIds instanceof Set) {
+			return uid != null && presentUserIds.has(uid);
+		}
+		if (typeof vote.isUserPresent === "boolean") return vote.isUserPresent;
+		if (typeof vote.is_user_present === "boolean") return vote.is_user_present;
+		if (typeof user?.isPresent === "boolean") return user.isPresent;
+		if (typeof user?.is_present === "boolean") return user.is_present;
+		return false;
+	}
+
+	if (accessType === "members") {
+		const members = parseJsonArray(vote.selectedMembers ?? vote.members);
+		return uid != null && members.map(String).includes(uid);
+	}
+
+	if (accessType === "groups") {
+		const groups = parseJsonArray(vote.selectedGroups ?? vote.groups);
+		const userGroups = [
+			user?.role,
+			...(Array.isArray(user?.roles) ? user.roles : []),
+			...(Array.isArray(user?.groups) ? user.groups : []),
+			...(Array.isArray(user?.functions) ? user.functions : []),
+		]
+			.filter(Boolean)
+			.map(String);
+		return groups.some((g) => userGroups.includes(String(g)));
+	}
+
+	return true;
+}
+
 const STATUS_LABEL = {
 	active: "Trwa",
 	upcoming: "Oczekuje",
@@ -146,13 +346,21 @@ export default function Votings() {
 	const [user, setUser] = useState(null);
 	const [now, setNow] = useState(Date.now());
 
+	// Lista obecnych na aktualnym posiedzeniu
+	const [presentUserIds, setPresentUserIds] = useState(null);
+	const [presentPeople, setPresentPeople] = useState([]);
+
 	const [archivingId, setArchivingId] = useState(null);
 	const [showArchiveModal, setShowArchiveModal] = useState(false);
 
+	// Modal aktywacji: czas trwania, opóźnienie i wykluczenia z głosowania
 	const [showActivateModal, setShowActivateModal] = useState(false);
-	const [activatingId, setActivatingId] = useState(null);
-	const [activationDuration, setActivationDuration] = useState(1);
-	const [activationStartDelay, setActivationStartDelay] = useState(0);
+	const [activatingVote, setActivatingVote] = useState(null);
+	const [activationDurationMinutes, setActivationDurationMinutes] = useState(15);
+	const [activationStartDelayMinutes, setActivationStartDelayMinutes] = useState(0);
+	const [excludedIds, setExcludedIds] = useState([]);
+	const [eligibleSearch, setEligibleSearch] = useState("");
+	const [activatingSubmitting, setActivatingSubmitting] = useState(false);
 
 	const [deletingId, setDeletingId] = useState(null);
 
@@ -184,13 +392,54 @@ export default function Votings() {
 				setUserId(data.id);
 				setIsAdmin(
 					data.role === "admin" ||
-						data.permissions?.includes("MANAGE_VOTINGS") === true,
+					data.permissions?.includes("MANAGE_VOTINGS") === true,
 				);
 			} catch {
 				setLoading(false);
 			}
 		}
 		fetchMe();
+	}, [token]);
+
+	/* Pobierz listę obecności z aktualnej sesji (jako fallback, gdy głosowanie nie ma własnej listy) */
+	useEffect(() => {
+		if (!token) return;
+		async function fetchSessionPresence() {
+			try {
+				const res = await fetch("/api/sessions/current", {
+					headers: { Authorization: `Bearer ${token}` },
+				});
+				if (!res.ok) return;
+				const raw = await res.json();
+				const data = raw?.session && typeof raw.session === "object" ? raw.session : raw;
+
+				const rawPresent =
+					data?.presentUsers ??
+					data?.present_users ??
+					data?.presentIds ??
+					data?.present_ids ??
+					data?.attendance ??
+					data?.attendees ??
+					null;
+
+				if (Array.isArray(rawPresent)) {
+					const normalizedList = rawPresent
+						.map((item, idx) => normalizePerson(item, idx))
+						.filter(Boolean);
+
+					const uniqueMap = new Map();
+					for (const p of normalizedList) {
+						if (!uniqueMap.has(p.id)) uniqueMap.set(p.id, p);
+					}
+					const deduped = Array.from(uniqueMap.values());
+					setPresentPeople(deduped);
+					setPresentUserIds(new Set(deduped.map((p) => String(p.id))));
+				}
+			} catch {
+				// brak listy obecności nie przerywa działania widoku
+			}
+		}
+		fetchSessionPresence();
 	}, [token]);
 
 	/* Pobierz głosowania */
@@ -204,7 +453,7 @@ export default function Votings() {
 			const res = await fetch(url, {
 				headers: { Authorization: `Bearer ${token}` },
 			});
-			const data = await res.json();
+			const data = await res.json().catch(() => ({}));
 			if (!res.ok) {
 				throw new Error(data.message || "Nie udało się pobrać głosowań");
 			}
@@ -240,6 +489,87 @@ export default function Votings() {
 		[isAdmin, userId],
 	);
 
+	/* Otwarcie modala aktywacji głosowania */
+	const openActivateModal = (vote) => {
+		setError("");
+		setNotice("");
+		setActivatingVote(vote);
+		setActivationDurationMinutes(15);
+		setActivationStartDelayMinutes(0);
+		setEligibleSearch("");
+
+		const initialExcluded = parseJsonArray(
+			vote?.excludedUsers ??
+			vote?.excluded_users ??
+			vote?.excludedIds ??
+			vote?.excluded_ids,
+		).map(String);
+		setExcludedIds(initialExcluded);
+		setShowActivateModal(true);
+	};
+
+	const closeActivateModal = () => {
+		if (activatingSubmitting) return;
+		setShowActivateModal(false);
+		setActivatingVote(null);
+		setEligibleSearch("");
+	};
+
+	const toggleExcludePerson = (personId) => {
+		const idStr = String(personId);
+		setExcludedIds((prev) =>
+			prev.includes(idStr)
+				? prev.filter((item) => item !== idStr)
+				: [...prev, idStr],
+		);
+	};
+
+	// Lista osób uprawnionych do aktywowanego głosowania
+	const eligiblePeople = useMemo(() => {
+		if (!activatingVote) return [];
+
+		let baseList = [];
+		if (
+			Array.isArray(activatingVote.eligibleUsers) &&
+			activatingVote.eligibleUsers.length > 0
+		) {
+			baseList = activatingVote.eligibleUsers
+				.map((item, idx) => normalizePerson(item, idx))
+				.filter(Boolean);
+		} else {
+			const accessType = getVoteAccessType(activatingVote);
+			const memberIds = parseJsonArray(
+				activatingVote.selectedMembers ?? activatingVote.members,
+			).map(String);
+
+			baseList = presentPeople;
+			if (
+				(accessType === "members" || baseList.length === 0) &&
+				memberIds.length > 0
+			) {
+				const byId = new Map(presentPeople.map((p) => [String(p.id), p]));
+				baseList = memberIds.map((id, idx) =>
+					byId.get(id) || normalizePerson({ id }, idx),
+				);
+			}
+		}
+
+		const q = eligibleSearch.trim().toLowerCase();
+		if (!q) return baseList;
+		return baseList.filter((p) =>
+			`${p.name} ${p.club} ${p.role} ${p.id}`.toLowerCase().includes(q),
+		);
+	}, [activatingVote, presentPeople, eligibleSearch]);
+
+	const activeEligibleCount = useMemo(() => {
+		const total = eligiblePeople.length;
+		const excludedSet = new Set(excludedIds.map(String));
+		const excludedVisible = eligiblePeople.filter((p) =>
+			excludedSet.has(String(p.id)),
+		).length;
+		return Math.max(0, total - excludedVisible);
+	}, [eligiblePeople, excludedIds]);
+
 	/* Akcje */
 	const handleArchive = async (voteId) => {
 		try {
@@ -274,14 +604,22 @@ export default function Votings() {
 		}
 	};
 
-	const handleActivate = async (voteId) => {
+	const handleActivateSubmit = async (e) => {
+		e?.preventDefault?.();
+		if (!activatingVote) return;
+
+		const safeDurationMin = Math.max(1, Number(activationDurationMinutes) || 1);
+		const safeDelayMin = Math.max(0, Number(activationStartDelayMinutes) || 0);
+
 		try {
+			setActivatingSubmitting(true);
+			setError("");
 			setNotice("");
-			const startTime = new Date(Date.now() + activationStartDelay * 60000);
-			const endTime = new Date(
-				startTime.getTime() + activationDuration * 3600000,
-			);
-			const res = await fetch(`/api/votings/${voteId}/activate`, {
+
+			const startTime = new Date(Date.now() + safeDelayMin * 60000);
+			const endTime = new Date(startTime.getTime() + safeDurationMin * 60000);
+
+			const res = await fetch(`/api/votings/${activatingVote.id}/activate`, {
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${token}`,
@@ -290,17 +628,32 @@ export default function Votings() {
 				body: JSON.stringify({
 					startTime: startTime.toISOString(),
 					endTime: endTime.toISOString(),
-					duration: activationDuration,
-					delay: activationStartDelay,
+					duration: Number((safeDurationMin / 60).toFixed(4)),
+					durationMinutes: safeDurationMin,
+					delay: safeDelayMin,
+					excludedUsers: excludedIds,
+					excluded_users: excludedIds,
 				}),
 			});
-			if (!res.ok) throw new Error("Nie udało się aktywować głosowania");
+
+			const data = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				throw new Error(data.message || "Nie udało się aktywować głosowania");
+			}
+
 			await fetchVotings();
 			setShowActivateModal(false);
-			setActivatingId(null);
-			setNotice("Głosowanie zostało aktywowane.");
+			setActivatingVote(null);
+			setEligibleSearch("");
+			setNotice(
+				excludedIds.length > 0
+					? `Głosowanie zostało aktywowane (czas: ${safeDurationMin} min, wykluczono: ${excludedIds.length}).`
+					: `Głosowanie zostało aktywowane (czas trwania: ${safeDurationMin} min).`,
+			);
 		} catch (err) {
 			setError(err.message);
+		} finally {
+			setActivatingSubmitting(false);
 		}
 	};
 
@@ -323,10 +676,11 @@ export default function Votings() {
 				headers: { Authorization: `Bearer ${token}` },
 			});
 			const data = await res.json().catch(() => ({}));
-			if (!res.ok) {
+			if (!res.ok && res.status !== 404) {
 				throw new Error(data.message || "Nie udało się usunąć głosowania");
 			}
 			setVotes((prev) => prev.filter((item) => item.id !== vote.id));
+			await fetchVotings();
 			setNotice("Głosowanie zostało usunięte.");
 		} catch (err) {
 			setError(err.message);
@@ -344,6 +698,9 @@ export default function Votings() {
 			archived: 0,
 		};
 		votes.forEach((v) => {
+			if (!isAdmin && !canUserVote(v, user, presentUserIds, isAdmin)) {
+				return;
+			}
 			const st = getVoteStatus(v, now);
 			if (st === "archived") {
 				acc.archived += 1;
@@ -353,20 +710,27 @@ export default function Votings() {
 			}
 		});
 		return acc;
-	}, [votes, now]);
+	}, [votes, now, isAdmin, user, presentUserIds]);
 
 	const categories = useMemo(() => {
 		const set = new Set();
 		votes.forEach((v) => {
+			if (!isAdmin && !canUserVote(v, user, presentUserIds, isAdmin)) {
+				return;
+			}
 			if (v?.category) set.add(v.category);
 		});
 		return Array.from(set);
-	}, [votes]);
+	}, [votes, isAdmin, user, presentUserIds]);
 
 	const filteredVotes = useMemo(() => {
 		const q = search.trim().toLowerCase();
 
 		const list = votes.filter((vote) => {
+			if (!isAdmin && !canUserVote(vote, user, presentUserIds, isAdmin)) {
+				return false;
+			}
+
 			const status = getVoteStatus(vote, now);
 			if (filter === "archived") {
 				if (status !== "archived") return false;
@@ -409,7 +773,7 @@ export default function Votings() {
 					return startB - startA || -idDiff;
 			}
 		});
-	}, [votes, now, filter, categoryFilter, search, sortBy]);
+	}, [votes, now, filter, categoryFilter, search, sortBy, isAdmin, user, presentUserIds]);
 
 	/* Render */
 	if (loading) {
@@ -423,7 +787,6 @@ export default function Votings() {
 	if (error && votes.length === 0) {
 		return (
 			<div className={styles.page}>
-				<BackButton to="/panel" label="Panel" />
 				<div className={styles.error} role="alert">
 					{error}
 				</div>
@@ -528,9 +891,8 @@ export default function Votings() {
 							<button
 								key={t.key}
 								type="button"
-								className={`${styles.statusTab} ${
-									filter === t.key ? styles.statusTabActive : ""
-								}`}
+								className={`${styles.statusTab} ${filter === t.key ? styles.statusTabActive : ""
+									}`}
 								aria-pressed={filter === t.key}
 								onClick={() => setFilter(t.key)}
 							>
@@ -572,6 +934,16 @@ export default function Votings() {
 							const remainingSec = Math.max(0, Math.floor((end - now) / 1000));
 							const result = status === "finished" ? getResult(vote) : null;
 							const canManage = canManageVote(vote);
+							const alreadyVoted = hasUserVoted(vote, userId);
+							const isEligibleToVote = canUserVote(
+								vote,
+								user,
+								presentUserIds,
+								false,
+							);
+							const canVoteNow =
+								status === "active" && isEligibleToVote && !alreadyVoted;
+							const canLiveView = canManage && status === "active";
 							const canEdit =
 								canManage && (status === "active" || status === "upcoming");
 							const canArchive = canManage && status === "finished";
@@ -582,9 +954,8 @@ export default function Votings() {
 							return (
 								<li
 									key={vote.id}
-									className={`${styles.item} ${
-										styles[`item--${status}`] ?? ""
-									}`}
+									className={`${styles.item} ${styles[`item--${status}`] ?? ""
+										}`}
 								>
 									<div className={styles.itemMain}>
 										<div className={styles.itemMeta}>
@@ -613,50 +984,79 @@ export default function Votings() {
 											<p className={styles.itemLive}>
 												<strong>Trwa</strong> — koniec za{" "}
 												{formatTime(remainingSec)}
-												{vote.hasVoted ? " · Twój głos oddany" : ""}
 											</p>
 										)}
 
-										{status === "finished" && vote.votingMode !== "batch" && (
+										{status === "finished" && result && (
 											<p className={styles.itemResult}>
-												{result === "passed"
-													? "Głosowanie przyjęte"
-													: result === "rejected"
-														? "Głosowanie odrzucone"
-														: "Remis"}
+												{result === "passed" &&
+													`Przyjęto (${vote.votesFor ?? 0} za / ${vote.votesAgainst ?? 0} przeciw)`}
+												{result === "rejected" &&
+													`Odrzucono (${vote.votesFor ?? 0} za / ${vote.votesAgainst ?? 0} przeciw)`}
+												{result === "tie" &&
+													`Remis (${vote.votesFor ?? 0} za / ${vote.votesAgainst ?? 0} przeciw)`}
 											</p>
 										)}
 									</div>
 
 									<div className={styles.itemSide}>
-										<StatusPill status={status} />
+										<div className={styles.itemBadges}>
+											{alreadyVoted && (
+												<span
+													className={`${styles.pill} ${styles["pill--ok"]}`}
+												>
+													{getUserVoteBadgeText(vote)}
+												</span>
+											)}
+											<StatusPill status={status} />
+										</div>
 
 										<div className={styles.itemActions}>
-											{status === "active" && !vote.hasVoted && (
+											{canVoteNow ? (
 												<Link
-													to={`/glosowanie/${vote.id}`}
+													to={`/glosowania/${vote.id}`}
 													className={`${styles.btn} ${styles.btnPrimary}`}
 												>
-													Weź udział
+													Głosuj teraz
+												</Link>
+											) : (
+												<Link
+													to={`/glosowania/${vote.id}`}
+													className={`${styles.btn} ${styles.btnGhost}`}
+												>
+													Szczegóły
 												</Link>
 											)}
 
-											{status === "upcoming" && canActivate && (
+											{canLiveView && (
+												<Link
+													to={`/glosowanie/${vote.id}/live`}
+													className={`${styles.btn} ${styles.btnPrimary}`}
+												>
+													Live
+												</Link>
+											)}
+
+											{canEdit && (
+												<Link
+													to={`/glosowania/${vote.id}/edytuj`}
+													className={`${styles.btn} ${styles.btnGhost}`}
+												>
+													Edytuj
+												</Link>
+											)}
+
+											{canActivate && (
 												<button
 													type="button"
 													className={`${styles.btn} ${styles.btnPrimary}`}
-													onClick={() => {
-														setActivatingId(vote.id);
-														setActivationDuration(1);
-														setActivationStartDelay(0);
-														setShowActivateModal(true);
-													}}
+													onClick={() => openActivateModal(vote)}
 												>
 													Aktywuj
 												</button>
 											)}
 
-											{status === "active" && canManage && (
+											{canManage && status === "active" && (
 												<button
 													type="button"
 													className={`${styles.btn} ${styles.btnGhost}`}
@@ -666,7 +1066,7 @@ export default function Votings() {
 												</button>
 											)}
 
-											{status === "finished" && canArchive && (
+											{canArchive && (
 												<button
 													type="button"
 													className={`${styles.btn} ${styles.btnGhost}`}
@@ -677,22 +1077,6 @@ export default function Votings() {
 												>
 													Archiwizuj
 												</button>
-											)}
-
-											<Link
-												to={`/glosowanie/${vote.id}/szczegoly`}
-												className={`${styles.btn} ${styles.btnGhost}`}
-											>
-												Szczegóły
-											</Link>
-
-											{canEdit && (
-												<Link
-													to={`/glosowanie/${vote.id}/edytuj`}
-													className={`${styles.btn} ${styles.btnGhost}`}
-												>
-													Edytuj
-												</Link>
 											)}
 
 											{canDelete && (
@@ -714,22 +1098,178 @@ export default function Votings() {
 				)}
 			</div>
 
-			{showArchiveModal && (
+			{/* Modal aktywacji: czas trwania + wykluczenia z listy obecności */}
+			{showActivateModal && activatingVote && (
 				<div
 					className={styles.modalOverlay}
-					onClick={() => setShowArchiveModal(false)}
+					role="dialog"
+					aria-modal="true"
+					aria-labelledby="activate-modal-title"
 				>
-					<div className={styles.modal} onClick={(e) => e.stopPropagation()}>
-						<h2 className={styles.modalTitle}>Archiwizacja głosowania</h2>
+					<form className={styles.modal} onSubmit={handleActivateSubmit}>
+						<h2 id="activate-modal-title" className={styles.modalTitle}>
+							Aktywuj głosowanie
+						</h2>
 						<p className={styles.modalText}>
-							Po archiwizacji głosowanie będzie widoczne tylko w zakładce
-							„Zarchiwizowane”.
+							<strong>{activatingVote.title}</strong> — ustaw czas trwania oraz
+							sprawdź listę osób uprawnionych.
+						</p>
+
+						<div className={styles.fields}>
+							<label className={styles.field}>
+								<span className={styles.fieldLabel}>
+									Czas trwania (minuty)
+								</span>
+								<input
+									type="number"
+									min="1"
+									max="1440"
+									className={styles.input}
+									value={activationDurationMinutes}
+									onChange={(e) =>
+										setActivationDurationMinutes(
+											Math.max(1, Number(e.target.value) || 1),
+										)
+									}
+									required
+								/>
+							</label>
+
+							<div className={styles.itemActions}>
+								{[5, 10, 15, 30, 60].map((mins) => (
+									<button
+										key={mins}
+										type="button"
+										className={`${styles.btn} ${activationDurationMinutes === mins
+												? styles.btnPrimary
+												: styles.btnGhost
+											}`}
+										onClick={() => setActivationDurationMinutes(mins)}
+									>
+										{mins < 60 ? `${mins} min` : "1 godz."}
+									</button>
+								))}
+							</div>
+
+							<label className={styles.field}>
+								<span className={styles.fieldLabel}>
+									Opóźnienie startu (minuty)
+								</span>
+								<input
+									type="number"
+									min="0"
+									max="1440"
+									className={styles.input}
+									value={activationStartDelayMinutes}
+									onChange={(e) =>
+										setActivationStartDelayMinutes(
+											Math.max(0, Number(e.target.value) || 0),
+										)
+									}
+								/>
+							</label>
+
+							<div className={styles.field}>
+								<span className={styles.fieldLabel}>
+									Uprawnieni ({activeEligibleCount} z {eligiblePeople.length} ·
+									wykluczono: {excludedIds.length})
+								</span>
+
+								<input
+									type="search"
+									className={styles.input}
+									placeholder="Filtruj osoby po nazwisku lub klubie…"
+									value={eligibleSearch}
+									onChange={(e) => setEligibleSearch(e.target.value)}
+								/>
+
+								{eligiblePeople.length === 0 ? (
+									<p className={styles.muted}>
+										Brak załadowanej listy obecności / uprawnionych dla tego
+										głosowania.
+									</p>
+								) : (
+									<ul className={styles.eligibleList}>
+										{eligiblePeople.map((person) => {
+											const isExcluded = excludedIds.includes(
+												String(person.id),
+											);
+											return (
+												<li
+													key={person.id}
+													className={`${styles.eligibleRow} ${isExcluded ? styles["eligibleRow--excluded"] : ""
+														}`}
+												>
+													<div className={styles.eligibleInfo}>
+														<strong>{person.name}</strong>
+														{(person.club || person.role) && (
+															<span className={styles.eligibleMeta}>
+																{[person.club, person.role]
+																	.filter(Boolean)
+																	.join(" · ")}
+															</span>
+														)}
+													</div>
+													<button
+														type="button"
+														className={`${styles.btn} ${isExcluded ? styles.btnGhost : styles.btnDanger
+															}`}
+														onClick={() => toggleExcludePerson(person.id)}
+													>
+														{isExcluded ? "Przywróć" : "Wyklucz"}
+													</button>
+												</li>
+											);
+										})}
+									</ul>
+								)}
+							</div>
+						</div>
+
+						<div className={styles.modalActions}>
+							<button
+								type="button"
+								className={`${styles.btn} ${styles.btnGhost}`}
+								disabled={activatingSubmitting}
+								onClick={closeActivateModal}
+							>
+								Anuluj
+							</button>
+							<button
+								type="submit"
+								className={`${styles.btn} ${styles.btnPrimary}`}
+								disabled={activatingSubmitting}
+							>
+								{activatingSubmitting ? "Aktywowanie…" : "Aktywuj"}
+							</button>
+						</div>
+					</form>
+				</div>
+			)}
+
+			{/* Modal archiwizacji */}
+			{showArchiveModal && archivingId && (
+				<div
+					className={styles.modalOverlay}
+					role="dialog"
+					aria-modal="true"
+					aria-labelledby="archive-modal-title"
+				>
+					<div className={styles.modal}>
+						<h2 id="archive-modal-title" className={styles.modalTitle}>
+							Archiwizuj głosowanie
+						</h2>
+						<p className={styles.modalText}>
+							Czy na pewno chcesz przenieść to głosowanie do archiwum?
 						</p>
 						<div className={styles.modalActions}>
 							<button
 								type="button"
 								className={`${styles.btn} ${styles.btnGhost}`}
-								onClick={() => setShowArchiveModal(false)}
+								onClick={() => {
+									setShowArchiveModal(false);
+									setArchivingId(null);
+								}}
 							>
 								Anuluj
 							</button>
@@ -739,69 +1279,6 @@ export default function Votings() {
 								onClick={() => handleArchive(archivingId)}
 							>
 								Archiwizuj
-							</button>
-						</div>
-					</div>
-				</div>
-			)}
-
-			{showActivateModal && (
-				<div
-					className={styles.modalOverlay}
-					onClick={() => setShowActivateModal(false)}
-				>
-					<div className={styles.modal} onClick={(e) => e.stopPropagation()}>
-						<h2 className={styles.modalTitle}>Aktywacja głosowania</h2>
-
-						<div className={styles.fields}>
-							<label className={styles.field}>
-								<span className={styles.fieldLabel}>
-									Czas trwania (godziny)
-								</span>
-								<input
-									type="number"
-									min="0.5"
-									max="72"
-									step="0.5"
-									value={activationDuration}
-									onChange={(e) =>
-										setActivationDuration(parseFloat(e.target.value) || 1)
-									}
-									className={styles.input}
-								/>
-							</label>
-							<label className={styles.field}>
-								<span className={styles.fieldLabel}>
-									Opóźnienie startu (minuty)
-								</span>
-								<input
-									type="number"
-									min="0"
-									max="60"
-									step="1"
-									value={activationStartDelay}
-									onChange={(e) =>
-										setActivationStartDelay(parseInt(e.target.value, 10) || 0)
-									}
-									className={styles.input}
-								/>
-							</label>
-						</div>
-
-						<div className={styles.modalActions}>
-							<button
-								type="button"
-								className={`${styles.btn} ${styles.btnGhost}`}
-								onClick={() => setShowActivateModal(false)}
-							>
-								Anuluj
-							</button>
-							<button
-								type="button"
-								className={`${styles.btn} ${styles.btnPrimary}`}
-								onClick={() => handleActivate(activatingId)}
-							>
-								Aktywuj
 							</button>
 						</div>
 					</div>

@@ -179,6 +179,7 @@ export default function CreateVoting() {
 	const [submitError, setSubmitError] = useState("");
 	const [loadError, setLoadError] = useState("");
 	const [loading, setLoading] = useState(true);
+	const [existingVotings, setExistingVotings] = useState([]);
 
 	const [formData, setFormData] = useState({
 		title: "",
@@ -370,6 +371,7 @@ export default function CreateVoting() {
 					fetch("/api/resolutions", { headers }),
 					fetch("/api/amendments", { headers }),
 					fetch("/api/sessions", { headers }),
+					fetch("/api/votings", { headers }),
 				];
 
 				if (isEditMode && votingId) {
@@ -387,6 +389,7 @@ export default function CreateVoting() {
 					resolutionsRes,
 					amendmentsRes,
 					sessionsRes,
+					votingsListRes,
 					votingRes,
 				] = await Promise.all(requests);
 
@@ -416,7 +419,10 @@ export default function CreateVoting() {
 					loadedAmendments = extractArray(d, ["amendments"]);
 					if (active) setAmendments(loadedAmendments);
 				}
-
+				if (votingsListRes?.ok) {
+					const d = await votingsListRes.json().catch(() => ({}));
+					if (active) setExistingVotings(extractArray(d, ["votings"]));
+				}
 				if (sessionsRes.ok) {
 					const d = await sessionsRes.json().catch(() => ({}));
 					loadedSessions = extractArray(d, ["sessions"]);
@@ -635,6 +641,45 @@ export default function CreateVoting() {
 		);
 	};
 
+	const amendmentIdsWithVoting = useMemo(() => {
+		const ids = new Set();
+		for (const v of existingVotings) {
+			if (isEditMode && votingId && String(v.id) === String(votingId)) continue;
+
+			const linkedType = v.linkedItemType ?? v.linked_item_type;
+			const linkedId = v.linkedItemId ?? v.linked_item_id;
+			if (linkedType === "amendment" && linkedId != null && linkedId !== "") {
+				ids.add(String(linkedId));
+			}
+
+			if (Array.isArray(v.questions)) {
+				for (const q of v.questions) {
+					const qType = q.linkedItemType ?? q.linked_item_type;
+					const qId = q.linkedItemId ?? q.linked_item_id;
+					if (qType === "amendment" && qId != null && qId !== "") {
+						ids.add(String(qId));
+					}
+				}
+			}
+		}
+		return ids;
+	}, [existingVotings, isEditMode, votingId]);
+
+	const hasAmendmentVoting = useCallback(
+		(amd) => {
+			if (!amd) return false;
+			if (amendmentIdsWithVoting.has(String(amd.id))) return true;
+			return Boolean(
+				amd.votingId != null ||
+				amd.voting_id != null ||
+				amd.hasVoting === true ||
+				amd.has_voting === true ||
+				Number(amd.votesCount ?? amd.votes_count ?? 0) > 0 ||
+				(Array.isArray(amd.votings) && amd.votings.length > 0),
+			);
+		},
+		[amendmentIdsWithVoting],
+	);
 	const filteredGroups = useMemo(() => {
 		const q = groupSearch.trim().toLowerCase();
 		if (!q) return groups;
@@ -712,25 +757,16 @@ export default function CreateVoting() {
 		}
 
 		if (step === 3) {
-			if (!formData.startDateTime) {
-				nextErrors.startDateTime = "Podaj datę i godzinę rozpoczęcia.";
-			}
-			if (formData.durationType === "datetime") {
-				if (!formData.endDateTime) {
-					nextErrors.endDateTime = "Podaj datę i godzinę zakończenia.";
-				} else if (
-					formData.startDateTime &&
-					new Date(formData.endDateTime) <= new Date(formData.startDateTime)
-				) {
-					nextErrors.endDateTime =
-						"Data zakończenia musi być późniejsza niż data rozpoczęcia.";
-				}
-			}
-			if (formData.durationType === "duration" && !computedEndDate) {
-				nextErrors.duration = "Ustaw czas trwania większy niż 0 minut.";
+			if (
+				formData.durationType === "datetime" &&
+				formData.startDateTime &&
+				formData.endDateTime &&
+				new Date(formData.endDateTime) <= new Date(formData.startDateTime)
+			) {
+				nextErrors.endDateTime =
+					"Data zakończenia musi być późniejsza niż data rozpoczęcia.";
 			}
 		}
-
 		if (step === 4) {
 			if (formData.votingMode === "single") {
 				if (formData.linkedItemType === "resolution" && !formData.linkedItemId) {
@@ -1046,7 +1082,79 @@ export default function CreateVoting() {
 			resetQuestionDraft();
 		}
 	};
+	const getPendingAmendmentsCountForResolution = useCallback(
+		(resolutionId) => {
+			if (!resolutionId) return 0;
+			return amendments.filter(
+				(a) =>
+					String(a.resolutionId ?? a.resolution_id) === String(resolutionId) &&
+					(!a.status || a.status === "pending"),
+			).length;
+		},
+		[amendments],
+	);
 
+	const groupedResolutionsBySession = useMemo(() => {
+		const sessionMap = new Map();
+		for (const s of sessions) {
+			sessionMap.set(
+				String(s.id),
+				s.title || s.name || s.city || `Posiedzenie #${s.id}`,
+			);
+		}
+
+		const buckets = new Map();
+		for (const r of filteredResolutions) {
+			const rawSessId =
+				r.sessionId ?? r.session_id ?? r.session?.id ?? "bez_posiedzenia";
+			const sessKey = String(rawSessId || "bez_posiedzenia");
+			const sessLabel =
+				r.session?.title ||
+				r.session?.name ||
+				r.sessionTitle ||
+				sessionMap.get(sessKey) ||
+				(sessKey === "bez_posiedzenia"
+					? "Bez przypisanego posiedzenia"
+					: `Posiedzenie #${sessKey}`);
+
+			if (!buckets.has(sessKey)) {
+				buckets.set(sessKey, {
+					sessionKey: sessKey,
+					sessionTitle: sessLabel,
+					items: [],
+				});
+			}
+
+			buckets.get(sessKey).items.push({
+				...r,
+				pendingCount: getPendingAmendmentsCountForResolution(r.id),
+			});
+		}
+
+		const groupsArr = Array.from(buckets.values()).map((grp) => {
+			const sortedItems = [...grp.items].sort(
+				(a, b) => b.pendingCount - a.pendingCount,
+			);
+			const maxPending = sortedItems.reduce(
+				(acc, item) => Math.max(acc, item.pendingCount),
+				0,
+			);
+			const totalPending = sortedItems.reduce(
+				(acc, item) => acc + item.pendingCount,
+				0,
+			);
+			return {
+				...grp,
+				items: sortedItems,
+				maxPending,
+				totalPending,
+			};
+		});
+
+		return groupsArr.sort(
+			(a, b) => b.maxPending - a.maxPending || b.totalPending - a.totalPending,
+		);
+	}, [filteredResolutions, sessions, getPendingAmendmentsCountForResolution]);
 	const handleMoveQuestion = (qId, dir) => {
 		setFormData((prev) => {
 			const idx = prev.questions.findIndex((q) => q.id === qId);
@@ -1101,15 +1209,20 @@ export default function CreateVoting() {
 
 		setIsSubmitting(true);
 		try {
-			const startIso = toIsoFromLocalInput(formData.startDateTime);
+			const startIso = formData.startDateTime
+				? toIsoFromLocalInput(formData.startDateTime)
+				: null;
 			const endIso = computedEndDate
 				? computedEndDate.toISOString()
-				: toIsoFromLocalInput(formData.endDateTime);
+				: formData.endDateTime
+					? toIsoFromLocalInput(formData.endDateTime)
+					: null;
 
-			if (!startIso || !endIso) {
-				throw new Error(
-					"Nieprawidłowa data rozpoczęcia lub zakończenia głosowania.",
-				);
+			if (formData.startDateTime && !startIso) {
+				throw new Error("Nieprawidłowa data rozpoczęcia głosowania.");
+			}
+			if (formData.endDateTime && !endIso) {
+				throw new Error("Nieprawidłowa data zakończenia głosowania.");
 			}
 
 			const isExplicitMemberList =
@@ -1467,8 +1580,8 @@ export default function CreateVoting() {
 													)}
 													<span
 														className={`${styles.presentStatusTag} ${person.status === "late"
-																? styles.presentStatusTagLate
-																: ""
+															? styles.presentStatusTagLate
+															: ""
 															}`}
 													>
 														{person.status === "late" ? "Spóźniony" : "Obecny"}
@@ -1629,7 +1742,7 @@ export default function CreateVoting() {
 
 			<div className={styles.field}>
 				<label htmlFor="cv-start" className={styles.label}>
-					Data i godzina rozpoczęcia *
+					Data i godzina rozpoczęcia (opcjonalnie)
 				</label>
 				<input
 					id="cv-start"
@@ -1676,7 +1789,7 @@ export default function CreateVoting() {
 			{formData.durationType === "datetime" ? (
 				<div className={styles.field}>
 					<label htmlFor="cv-end" className={styles.label}>
-						Data i godzina zakończenia *
+						Data i godzina zakończenia (opcjonalnie)
 					</label>
 					<input
 						id="cv-end"
@@ -1821,33 +1934,63 @@ export default function CreateVoting() {
 						/>
 
 						<div className={styles.pickerList}>
-							{filteredResolutions.length === 0 ? (
+							{groupedResolutionsBySession.length === 0 ? (
 								<p className={styles.muted}>Brak pasujących uchwał.</p>
 							) : (
-								filteredResolutions.map((res) => {
-									const isPicked = String(res.id) === String(resId);
-									const badge = getStatusBadgeStyle(res.status);
-									return (
-										<button
-											key={res.id}
-											type="button"
-											className={`${styles.pickerItem} ${isPicked ? styles.pickerItemSelected : ""}`}
-											onClick={() => onPickRes(res.id)}
+								groupedResolutionsBySession.map((grp) => (
+									<div key={grp.sessionKey} style={{ marginBottom: "10px" }}>
+										<div
+											style={{
+												fontSize: "0.78rem",
+												fontWeight: 700,
+												color: "#4d473e",
+												padding: "4px 8px",
+												backgroundColor: "#f3f1ec",
+												borderRadius: "6px",
+												marginBottom: "4px",
+											}}
 										>
-											<span className={styles.pickerTitle}>{res.title}</span>
-											<span
-												className={styles.statusPill}
-												style={{
-													backgroundColor: badge.bg,
-													color: badge.color,
-													borderColor: badge.border,
-												}}
-											>
-												{getStatusLabel(res.status)}
-											</span>
-										</button>
-									);
-								})
+											{grp.sessionTitle}
+										</div>
+										{grp.items.map((res) => {
+											const isPicked = String(res.id) === String(resId);
+											const badge = getStatusBadgeStyle(res.status);
+											return (
+												<button
+													key={res.id}
+													type="button"
+													className={`${styles.pickerItem} ${isPicked ? styles.pickerItemSelected : ""}`}
+													onClick={() => onPickRes(res.id)}
+												>
+													<span className={styles.pickerTitle}>
+														{res.title}
+													</span>
+													<span
+														style={{
+															display: "inline-flex",
+															alignItems: "center",
+															gap: "6px",
+														}}
+													>
+														<span className={styles.badgeNeutral}>
+															Oczekujące: {res.pendingCount}
+														</span>
+														<span
+															className={styles.statusPill}
+															style={{
+																backgroundColor: badge.bg,
+																color: badge.color,
+																borderColor: badge.border,
+															}}
+														>
+															{getStatusLabel(res.status)}
+														</span>
+													</span>
+												</button>
+											);
+										})}
+									</div>
+								))
 							)}
 						</div>
 
@@ -1863,20 +2006,59 @@ export default function CreateVoting() {
 								) : (
 									<div className={styles.pickerList}>
 										{pendingAmendments.map((amd, idx) => {
-											const active = String(amd.id) === String(amdId);
+											const isAlreadyVoted = hasAmendmentVoting(amd);
+											const active =
+												!isAlreadyVoted && String(amd.id) === String(amdId);
 											return (
 												<button
 													key={amd.id}
 													type="button"
+													disabled={isAlreadyVoted}
 													className={`${styles.pickerItem} ${active ? styles.pickerItemSelected : ""}`}
-													onClick={() => onPickAmd(amd.id)}
+													style={
+														isAlreadyVoted
+															? {
+																opacity: 0.55,
+																backgroundColor: "#f3f1ec",
+																borderColor: "#dcd6ca",
+																cursor: "not-allowed",
+															}
+															: undefined
+													}
+													onClick={() => {
+														if (isAlreadyVoted) return;
+														onPickAmd(amd.id);
+													}}
 												>
 													<span className={styles.pickerTitle}>
 														Poprawka #{amd.id} ({idx + 1}) —{" "}
 														{amd.author || "Autor nieznany"}
 													</span>
-													<span className={styles.badgeNeutral}>
-														{getStatusLabel(amd.status || "pending")}
+													<span
+														style={{
+															display: "inline-flex",
+															alignItems: "center",
+															gap: "6px",
+														}}
+													>
+														{isAlreadyVoted && (
+															<span
+																style={{
+																	padding: "2px 8px",
+																	fontSize: "0.75rem",
+																	fontWeight: 600,
+																	borderRadius: "999px",
+																	backgroundColor: "#e5e1d8",
+																	color: "#4d473e",
+																	border: "1px solid #cfc9bc",
+																}}
+															>
+																Ma już głosowanie
+															</span>
+														)}
+														<span className={styles.badgeNeutral}>
+															{getStatusLabel(amd.status || "pending")}
+														</span>
 													</span>
 												</button>
 											);

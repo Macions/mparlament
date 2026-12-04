@@ -588,3 +588,104 @@
 		max-width: none;
 	}
 }
+
+/* ─────────────────────────────────────────────
+   Modal aktywacji – lista uprawnionych i wykluczenia
+   ───────────────────────────────────────────── */
+.modal {
+	max-width: 520px;
+	max-height: calc(100vh - 40px);
+	overflow-y: auto;
+}
+
+.eligibleList {
+	list-style: none;
+	margin: 4px 0 0;
+	padding: 6px;
+	background: #fff;
+	border: 1px solid #d9d3c8;
+	border-radius: 6px;
+	max-height: 240px;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.eligibleRow {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 8px 10px;
+	border-radius: 4px;
+	background: #fbfaf7;
+	border: 1px solid #ede9e0;
+}
+
+.eligibleRow--excluded {
+	background: #f9f0ee;
+	border-color: #e6cbc5;
+	opacity: 0.78;
+}
+
+.eligibleInfo {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	font-size: 13px;
+	color: #14110c;
+}
+
+.eligibleMeta {
+	font-size: 12px;
+	color: #6b655b;
+}
+
+.itemBadges {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 6px;
+}
+
+.eligibleList {
+	list-style: none;
+	margin: 8px 0 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	max-height: 220px;
+	overflow-y: auto;
+}
+
+.eligibleRow {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 8px 10px;
+	background: #fff;
+	border: 1px solid #e6e2da;
+	border-radius: 6px;
+}
+
+.eligibleRow--excluded {
+	opacity: 0.65;
+	background: #f4e6e2;
+}
+
+.eligibleInfo {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.eligibleMeta {
+	font-size: 12px;
+	color: #6b655b;
+}

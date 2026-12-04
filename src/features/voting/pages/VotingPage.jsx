@@ -1,7 +1,15 @@
-import React, { useEffect, useState } from "react";
-import BackButton from "../../../components/PageBack";
+import React, { useEffect, useState, useCallback, useMemo } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import "./VotingPage.css";
+import styles from "./VotingPage.module.css";
+
+function parseTimestamp(raw) {
+	if (raw == null || raw === "") return null;
+	if (typeof raw === "number") {
+		return Number.isFinite(raw) && raw > 0 ? raw : null;
+	}
+	const ts = new Date(raw).getTime();
+	return Number.isNaN(ts) || ts <= 0 ? null : ts;
+}
 
 function formatTime(sec) {
 	if (sec <= 0) return "0s";
@@ -23,13 +31,14 @@ function formatVote(v) {
 		case "against":
 			return "PRZECIW";
 		case "abstain":
+		case "abstained":
 			return "WSTRZYMANIE";
 		default:
 			return "BRAK";
 	}
 }
 
-const getCategoryLabel = (category) => {
+function getCategoryLabel(category) {
 	const labels = {
 		resolution: "Uchwała",
 		amendment: "Poprawka",
@@ -39,9 +48,9 @@ const getCategoryLabel = (category) => {
 		other: "Inne",
 	};
 	return labels[category] || category || "Nieznana";
-};
+}
 
-const getApplicantLabel = (applicant) => {
+function getApplicantLabel(applicant) {
 	const labels = {
 		marshal: "Marszałek Parlamentu",
 		presidium: "Prezydium Parlamentu",
@@ -49,160 +58,206 @@ const getApplicantLabel = (applicant) => {
 		individual: "Pojedynczy poseł",
 	};
 	return labels[applicant] || applicant || "Nieznany";
-};
+}
 
-const getStatusLabel = (status) => {
+function getStatusLabel(status) {
 	const statusMap = {
 		pending: "Oczekująca",
+		upcoming: "Oczekująca",
 		accepted: "Przyjęta",
 		rejected: "Odrzucona",
 		withdrawn: "Wycofana",
-		active: "Aktywna",
+		active: "Aktywne",
 		inactive: "Nieaktywna",
-		archived: "Zarchiwizowana",
+		finished: "Zakończone",
+		closed: "Zakończone",
+		archived: "Zarchiwizowane",
 	};
 	return statusMap[status] || status || "Nieznany";
-};
+}
+
+function formatDateTime(raw) {
+	const ts = parseTimestamp(raw);
+	if (!ts) return "Brak daty";
+	return new Date(ts).toLocaleString("pl-PL", {
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+		hour: "2-digit",
+		minute: "2-digit",
+	});
+}
+
+function parseJsonResponse(rawText) {
+	if (!rawText) return {};
+	try {
+		return JSON.parse(rawText);
+	} catch {
+		return { message: rawText };
+	}
+}
 
 export default function VotingPage() {
 	const { id } = useParams();
 	const navigate = useNavigate();
 
 	const [vote, setVote] = useState(null);
-	const [now, setNow] = useState(Date.now());
+	const [loading, setLoading] = useState(true);
+	const [now, setNow] = useState(() => Date.now());
 	const [error, setError] = useState("");
+	const [notFound, setNotFound] = useState(false);
 
-	// single – pojedynczy głos
+	// SINGLE – wybrany głos przed potwierdzeniem
 	const [pendingVote, setPendingVote] = useState(null);
+	const [submitting, setSubmitting] = useState(false);
 
-	// batch – mapa questionId -> "for" | "against" | "abstain"
+	// BATCH – mapa questionId -> "for" | "against" | "abstain"
 	const [batchAnswers, setBatchAnswers] = useState({});
 	const [showBatchConfirm, setShowBatchConfirm] = useState(false);
 
-	// powiązane obiekty per pytanie (dla batcha) – mapa questionId -> obiekt
+	// Powiązane obiekty (uchwała / poprawka)
 	const [linkedItems, setLinkedItems] = useState({});
 
 	const token = localStorage.getItem("token");
 
-	// ============================================================
-	// Pobieranie głosowania + powiązanych obiektów
-	// ============================================================
+	const fetchLinkedItem = useCallback(
+		async (itemType, itemId) => {
+			if (!itemType || itemType === "none" || !itemId) return null;
+			let endpoint = "";
+			if (itemType === "resolution") endpoint = `/api/resolutions/${itemId}`;
+			else if (itemType === "amendment") endpoint = `/api/amendments/${itemId}`;
+			if (!endpoint) return null;
 
+			try {
+				const res = await fetch(endpoint, {
+					headers: token ? { Authorization: `Bearer ${token}` } : {},
+				});
+				if (!res.ok) return null;
+				const linkedData = await res.json().catch(() => null);
+				return linkedData?.data || linkedData || null;
+			} catch {
+				return null;
+			}
+		},
+		[token],
+	);
+
+	// Pierwsze pobranie głosowania oraz powiązanych uchwał/poprawek
 	useEffect(() => {
-		async function fetchVote() {
+		let cancelled = false;
+
+		async function loadInitial() {
+			setLoading(true);
+			setError("");
+			setNotFound(false);
+			setLinkedItems({});
+
 			try {
 				const response = await fetch(`/api/votings/${id}`, {
-					headers: { Authorization: `Bearer ${token}` },
+					headers: token ? { Authorization: `Bearer ${token}` } : {},
 				});
+				const raw = await response.text();
+				const data = parseJsonResponse(raw);
 
-				const data = await response.json();
 				if (!response.ok) {
+					if (response.status === 404) {
+						if (!cancelled) {
+							setNotFound(true);
+							setError(data.message || "Nie znaleziono głosowania");
+						}
+						return;
+					}
 					throw new Error(data.message || "Nie udało się pobrać głosowania");
 				}
 
-				setVote(data);
+				if (cancelled) return;
+				const votingObj =
+					data?.voting && typeof data.voting === "object" ? data.voting : data;
+				setVote(votingObj);
 
-				// SINGLE – jedno powiązanie
 				if (
-					data.votingMode !== "batch" &&
-					data.linkedItemType &&
-					data.linkedItemType !== "none" &&
-					data.linkedItemId
+					votingObj.votingMode !== "batch" &&
+					votingObj.linkedItemType &&
+					votingObj.linkedItemType !== "none" &&
+					votingObj.linkedItemId
 				) {
-					await fetchLinkedItemForSingle(data);
-				}
-
-				// BATCH – pobierz powiązania dla każdego pytania
-				if (data.votingMode === "batch" && Array.isArray(data.questions)) {
-					await fetchLinkedItemsForBatch(data.questions);
-				}
-			} catch (error) {
-				setError(error.message);
-			}
-		}
-
-		fetchVote();
-	}, [id, token]);
-
-	async function fetchLinkedItemForSingle(data) {
-		let endpoint = "";
-		if (data.linkedItemType === "resolution") {
-			endpoint = `/api/resolutions/${data.linkedItemId}`;
-		} else if (data.linkedItemType === "amendment") {
-			endpoint = `/api/amendments/${data.linkedItemId}`;
-		}
-		if (!endpoint) return;
-
-		try {
-			const res = await fetch(endpoint, {
-				headers: { Authorization: `Bearer ${token}` },
-			});
-			if (res.ok) {
-				const linkedData = await res.json();
-				setLinkedItems((prev) => ({
-					...prev,
-					__single: linkedData.data || linkedData,
-				}));
-			}
-		} catch {
-			// ignore
-		}
-	}
-
-	async function fetchLinkedItemsForBatch(questions) {
-		const results = {};
-
-		await Promise.all(
-			questions.map(async (q) => {
-				if (q.linkedItemType === "none" || !q.linkedItemId) return;
-
-				let endpoint = "";
-				if (q.linkedItemType === "resolution") {
-					endpoint = `/api/resolutions/${q.linkedItemId}`;
-				} else if (q.linkedItemType === "amendment") {
-					endpoint = `/api/amendments/${q.linkedItemId}`;
-				}
-				if (!endpoint) return;
-
-				try {
-					const res = await fetch(endpoint, {
-						headers: { Authorization: `Bearer ${token}` },
-					});
-					if (res.ok) {
-						const linkedData = await res.json();
-						results[q.id] = linkedData.data || linkedData;
+					const singleLinked = await fetchLinkedItem(
+						votingObj.linkedItemType,
+						votingObj.linkedItemId,
+					);
+					if (!cancelled && singleLinked) {
+						setLinkedItems({ __single: singleLinked });
 					}
-				} catch {
-					// ignore
+				} else if (
+					votingObj.votingMode === "batch" &&
+					Array.isArray(votingObj.questions)
+				) {
+					const entries = await Promise.all(
+						votingObj.questions.map(async (q) => {
+							const item = await fetchLinkedItem(q.linkedItemType, q.linkedItemId);
+							return item ? [q.id, item] : null;
+						}),
+					);
+					if (!cancelled) {
+						const nextMap = {};
+						for (const entry of entries) {
+							if (entry) nextMap[entry[0]] = entry[1];
+						}
+						setLinkedItems(nextMap);
+					}
 				}
-			}),
-		);
+			} catch (err) {
+				if (!cancelled) {
+					setError(err.message || "Błąd ładowania głosowania");
+				}
+			} finally {
+				if (!cancelled) setLoading(false);
+			}
+		}
 
-		setLinkedItems(results);
-	}
+		if (id) loadInitial();
+		return () => {
+			cancelled = true;
+		};
+	}, [id, token, fetchLinkedItem]);
 
-	// ============================================================
-	// Polling – aktualizacja stanu (zakończenie, zmiany)
-	// ============================================================
-
+	// Zegar odliczający co sekundę
 	useEffect(() => {
-		if (!id) return;
+		const interval = setInterval(() => setNow(Date.now()), 1000);
+		return () => clearInterval(interval);
+	}, []);
+
+	// Polling stanu głosowania (zatrzymuje się przy 404 lub zakończeniu)
+	useEffect(() => {
+		if (!id || notFound) return;
 
 		const interval = setInterval(async () => {
 			try {
 				const response = await fetch(`/api/votings/${id}`, {
-					headers: { Authorization: `Bearer ${token}` },
+					headers: token ? { Authorization: `Bearer ${token}` } : {},
 				});
+				if (response.status === 404) {
+					setNotFound(true);
+					return;
+				}
 				if (!response.ok) return;
 
-				const data = await response.json();
+				const rawData = await response.json().catch(() => null);
+				const data =
+					rawData?.voting && typeof rawData.voting === "object"
+						? rawData.voting
+						: rawData;
+				if (!data) return;
 
 				setVote((prev) => {
 					if (!prev) return data;
-
-					// zachowaj lokalne odpowiedzi batcha jeśli głosowanie trwa
 					return {
+						...prev,
 						...data,
+						title: data.title || prev.title,
+						description: data.description ?? prev.description,
+						startTime: data.startTime ?? data.start_time ?? prev.startTime,
+						endTime: data.endTime ?? data.end_time ?? prev.endTime,
 						hasVoted: prev.hasVoted || data.hasVoted,
 						myVote: prev.myVote ?? data.myVote,
 						myAnswers: prev.myAnswers ?? data.myAnswers,
@@ -214,51 +269,45 @@ export default function VotingPage() {
 					setShowBatchConfirm(false);
 				}
 			} catch {
-				// cicho ignoruj
+				// ignoruj chwilowe błędy sieci
 			}
-		}, 1500);
+		}, 2000);
 
 		return () => clearInterval(interval);
-	}, [id, token]);
+	}, [id, token, notFound]);
 
-	useEffect(() => {
-		const interval = setInterval(() => setNow(Date.now()), 1000);
-		return () => clearInterval(interval);
-	}, []);
-
-	// ============================================================
-	// Głosowanie – SINGLE
-	// ============================================================
-
+	// SINGLE – potwierdzenie głosu
 	async function confirmVote() {
+		if (!pendingVote || submitting) return;
+		setSubmitting(true);
+		setError("");
+
 		try {
 			const response = await fetch(`/api/votings/${id}/vote`, {
 				method: "POST",
 				headers: {
-					Authorization: `Bearer ${token}`,
+					...(token ? { Authorization: `Bearer ${token}` } : {}),
 					"Content-Type": "application/json",
 				},
 				body: JSON.stringify({ vote: pendingVote }),
 			});
 
 			const raw = await response.text();
-			let data = {};
-			if (raw) {
-				try {
-					data = JSON.parse(raw);
-				} catch {
-					data = { message: raw };
-				}
-			}
+			const data = parseJsonResponse(raw);
 
 			if (!response.ok) {
 				if (response.status === 403 || response.status === 400) {
 					setPendingVote(null);
 					setError(data.message || "Głosowanie zostało zakończone");
 					const refresh = await fetch(`/api/votings/${id}`, {
-						headers: { Authorization: `Bearer ${token}` },
+						headers: token ? { Authorization: `Bearer ${token}` } : {},
 					});
-					if (refresh.ok) setVote(await refresh.json());
+					if (refresh.ok) {
+						const refData = await refresh.json().catch(() => null);
+						if (refData) {
+							setVote(refData?.voting || refData);
+						}
+					}
 					return;
 				}
 				throw new Error(data.message || "Nie udało się oddać głosu");
@@ -267,21 +316,19 @@ export default function VotingPage() {
 			setVote((prev) => ({
 				...prev,
 				hasVoted: true,
-				myVote: data.vote,
+				myVote: data.vote ?? pendingVote,
 			}));
 			setPendingVote(null);
-		} catch (error) {
-			setError(error.message);
+		} catch (err) {
+			setError(err.message);
+		} finally {
+			setSubmitting(false);
 		}
 	}
 
-	// ============================================================
-	// Głosowanie – BATCH
-	// ============================================================
-
+	// BATCH – wybór / odznaczenie odpowiedzi dla pytania
 	function setAnswer(questionId, value) {
 		setBatchAnswers((prev) => {
-			// ponowne kliknięcie tego samego przycisku = odznaczenie
 			if (prev[questionId] === value) {
 				const copy = { ...prev };
 				delete copy[questionId];
@@ -291,18 +338,20 @@ export default function VotingPage() {
 		});
 	}
 
-	function isBatchComplete() {
-		if (!vote?.questions?.length) return false;
-		return vote.questions.every((q) => batchAnswers[q.id]);
-	}
-
-	function batchProgress() {
+	const batchSummary = useMemo(() => {
 		const total = vote?.questions?.length || 0;
 		const done = Object.keys(batchAnswers).length;
-		return { done, total };
-	}
+		const complete =
+			total > 0 && vote.questions.every((q) => Boolean(batchAnswers[q.id]));
+		return { done, total, complete };
+	}, [vote, batchAnswers]);
 
+	// BATCH – potwierdzenie wszystkich głosów
 	async function confirmBatchVote() {
+		if (!batchSummary.complete || submitting) return;
+		setSubmitting(true);
+		setError("");
+
 		try {
 			const answers = Object.entries(batchAnswers).map(
 				([questionId, voteValue]) => ({
@@ -314,30 +363,28 @@ export default function VotingPage() {
 			const response = await fetch(`/api/votings/${id}/vote`, {
 				method: "POST",
 				headers: {
-					Authorization: `Bearer ${token}`,
+					...(token ? { Authorization: `Bearer ${token}` } : {}),
 					"Content-Type": "application/json",
 				},
 				body: JSON.stringify({ answers }),
 			});
 
 			const raw = await response.text();
-			let data = {};
-			if (raw) {
-				try {
-					data = JSON.parse(raw);
-				} catch {
-					data = { message: raw };
-				}
-			}
+			const data = parseJsonResponse(raw);
 
 			if (!response.ok) {
 				if (response.status === 403 || response.status === 400) {
 					setShowBatchConfirm(false);
 					setError(data.message || "Głosowanie zostało zakończone");
 					const refresh = await fetch(`/api/votings/${id}`, {
-						headers: { Authorization: `Bearer ${token}` },
+						headers: token ? { Authorization: `Bearer ${token}` } : {},
 					});
-					if (refresh.ok) setVote(await refresh.json());
+					if (refresh.ok) {
+						const refData = await refresh.json().catch(() => null);
+						if (refData) {
+							setVote(refData?.voting || refData);
+						}
+					}
 					return;
 				}
 				throw new Error(data.message || "Nie udało się oddać głosów");
@@ -349,145 +396,219 @@ export default function VotingPage() {
 				myAnswers: data.answers || answers,
 			}));
 			setShowBatchConfirm(false);
-		} catch (error) {
-			setError(error.message);
+		} catch (err) {
+			setError(err.message);
+		} finally {
+			setSubmitting(false);
 		}
 	}
 
-	// ============================================================
-	// Render
-	// ============================================================
-
-	if (error) {
-		return <h2>{error}</h2>;
+	if (loading) {
+		return (
+			<div className={styles.page}>
+				<p className={styles.muted}>Ładowanie głosowania…</p>
+			</div>
+		);
 	}
 
 	if (!vote) {
-		return <h2>Ładowanie...</h2>;
+		return (
+			<div className={styles.page}>
+				<div className={styles.error} role="alert">
+					{error || "Nie udało się załadować głosowania."}
+				</div>
+			</div>
+		);
 	}
 
-	const startTime = new Date(vote.startTime).getTime();
-	const endTime = new Date(vote.endTime).getTime();
+	const rawStart =
+		vote.startTime ?? vote.start_time ?? vote.startsAt ?? null;
+	const rawEnd = vote.endTime ?? vote.end_time ?? vote.endsAt ?? null;
 
-	const isUpcoming = now < startTime;
-	const isActive = now >= startTime && now < endTime;
-	const isFinished = now >= endTime;
+	const startTs = parseTimestamp(rawStart);
+	const endTs = parseTimestamp(rawEnd);
+
+	const hasStartTime = startTs !== null;
+	const hasEndTime = endTs !== null;
+
+	const isFinishedByStatus =
+		vote.status === "finished" ||
+		vote.status === "closed" ||
+		vote.status === "archived" ||
+		vote.isFinished === true;
+
+	const isFinished = isFinishedByStatus || (hasEndTime && now >= endTs);
+
+	const isActive =
+		!isFinished &&
+		(vote.status === "active" ||
+			vote.isActive === true ||
+			(hasEndTime && now < endTs && (!hasStartTime || now >= startTs)));
+
+	const isUpcoming = !isFinished && !isActive && hasStartTime && now < startTs;
+
 	const isBatch = vote.votingMode === "batch";
 
-	const remainingSec = Math.max(0, Math.floor((endTime - now) / 1000));
-	const categoryLabel = getCategoryLabel(vote.category);
-	const statusLabel = getStatusLabel(vote.status);
-	const { done, total } = batchProgress();
+	const remainingSec = hasEndTime
+		? Math.max(0, Math.floor((endTs - now) / 1000))
+		: 0;
 
+	const votingTitle =
+		vote.title || vote.name || vote.subject || `Głosowanie #${vote.id}`;
+	const categoryLabel = getCategoryLabel(vote.category);
+	const statusLabel = isActive
+		? "Aktywne"
+		: isFinished
+			? "Zakończone"
+			: getStatusLabel(vote.status);
 	const linkedItem = linkedItems.__single || null;
+
+	const pillClass = isActive
+		? styles.pillWarn
+		: isFinished
+			? styles.pillOk
+			: styles.pillNeutral;
+	const pillText = isActive ? "Trwa" : isFinished ? "Zakończone" : "Oczekuje";
+
+	const choiceTagClass = (val) => {
+		if (val === "for") return styles.choiceTagFor;
+		if (val === "against") return styles.choiceTagAgainst;
+		if (val === "abstain" || val === "abstained") return styles.choiceTagAbstain;
+		return styles.choiceTagNone;
+	};
 
 	return (
 		<>
-			<div className="voting-page">
-				<BackButton to="/glosowania" label="Głosowania" />
-
-				<div className="voting-container">
-					<div className="voting-header">
-						<span className="voting-type">{categoryLabel}</span>
-
+			<div className={styles.page}>
+				<header className={styles.topbar}>
+					<div className={styles.topbarMain}>
+						<p className={styles.eyebrow}>Parlament Młodych RP · Głosowanie</p>
+						<h1 className={styles.title}>{votingTitle}</h1>
+					</div>
+					<div className={styles.topbarSide}>
+						<span className={`${styles.pill} ${styles.pillNeutral}`}>
+							{categoryLabel}
+						</span>
 						{isBatch && (
-							<span className="voting-batch-badge">{total} pytań</span>
+							<span className={`${styles.pill} ${styles.pillNeutral}`}>
+								{batchSummary.total} pytań
+							</span>
 						)}
+						<span className={`${styles.pill} ${pillClass}`}>{pillText}</span>
+					</div>
+				</header>
 
-						<span
-							className={`voting-status ${
-								isActive ? "active" : isFinished ? "finished" : "upcoming"
-							}`}
-						>
-							{isActive ? "TRWA" : isFinished ? "ZAKOŃCZONE" : "OCZEKUJE"}
+				{error && (
+					<div className={styles.error} role="alert">
+						{error}
+					</div>
+				)}
+
+				{isActive && hasEndTime && (
+					<div className={styles.liveBanner} role="status">
+						<span>
+							Głosowanie jest <strong>aktywne</strong> — koniec za{" "}
+							<strong>{formatTime(remainingSec)}</strong>
 						</span>
 					</div>
+				)}
 
-					<h1 className="voting-title">{vote.title}</h1>
+				{isActive && !hasEndTime && (
+					<div className={styles.liveBanner} role="status">
+						<span>
+							Głosowanie jest <strong>aktywne</strong>
+						</span>
+					</div>
+				)}
 
-					<div className="voting-details">
-						{vote.description && (
-							<div className="voting-description">
-								<h3>Opis:</h3>
-								<p>{vote.description}</p>
+				{isUpcoming && (
+					<div className={styles.infoBanner}>
+						Głosowanie jeszcze się nie rozpoczęło ({formatDateTime(rawStart)}).
+					</div>
+				)}
+
+				<section className={`${styles.card} ${styles.section}`}>
+					{vote.description && (
+						<div className={styles.sectionBlock}>
+							<h2 className={styles.sectionTitle}>Opis</h2>
+							<p className={styles.desc}>{vote.description}</p>
+						</div>
+					)}
+
+					<dl className={styles.metaGrid}>
+						<div className={styles.metaBox}>
+							<dt className={styles.fieldLabel}>Kategoria</dt>
+							<dd className={styles.metaValue}>{categoryLabel}</dd>
+						</div>
+						<div className={styles.metaBox}>
+							<dt className={styles.fieldLabel}>Status</dt>
+							<dd className={styles.metaValue}>{statusLabel}</dd>
+						</div>
+						{vote.applicant && (
+							<div className={styles.metaBox}>
+								<dt className={styles.fieldLabel}>Wnioskodawca</dt>
+								<dd className={styles.metaValue}>
+									{getApplicantLabel(vote.applicant)}
+								</dd>
 							</div>
 						)}
-
-						<div className="voting-meta">
-							<div className="meta-item">
-								<span className="meta-label">Kategoria:</span>
-								<span className="meta-value">{categoryLabel}</span>
-							</div>
-							{vote.status && (
-								<div className="meta-item">
-									<span className="meta-label">Status:</span>
-									<span className="meta-value">{statusLabel}</span>
-								</div>
-							)}
-							{vote.applicant && (
-								<div className="meta-item">
-									<span className="meta-label">Wnioskodawca:</span>
-									<span className="meta-value">
-										{getApplicantLabel(vote.applicant)}
-									</span>
-								</div>
-							)}
-							<div className="meta-item">
-								<span className="meta-label">Data rozpoczęcia:</span>
-								<span className="meta-value">
-									{new Date(startTime).toLocaleString()}
-								</span>
-							</div>
-							<div className="meta-item">
-								<span className="meta-label">Data zakończenia:</span>
-								<span className="meta-value">
-									{new Date(endTime).toLocaleString()}
-								</span>
-							</div>
+						<div className={styles.metaBox}>
+							<dt className={styles.fieldLabel}>Rozpoczęcie</dt>
+							<dd className={styles.metaValue}>{formatDateTime(rawStart)}</dd>
 						</div>
+						<div className={styles.metaBox}>
+							<dt className={styles.fieldLabel}>Zakończenie</dt>
+							<dd className={styles.metaValue}>{formatDateTime(rawEnd)}</dd>
+						</div>
+					</dl>
 
-						{/* SINGLE – powiązanie */}
-						{!isBatch && linkedItem && (
-							<div className="voting-linked-item">
-								<h3>Powiązane:</h3>
-								<div className="linked-item-card">
-									<div className="linked-item-header">
-										<span className="linked-item-type">
-											{vote.linkedItemType === "resolution"
-												? "Uchwała"
-												: "Poprawka"}
+					{!isBatch && linkedItem && (
+						<div className={styles.linkedSection}>
+							<div className={styles.sectionHeader}>
+								<h2 className={styles.sectionTitle}>Powiązany dokument</h2>
+								<span className={`${styles.pill} ${styles.pillNeutral}`}>
+									{vote.linkedItemType === "resolution" ? "Uchwała" : "Poprawka"}
+								</span>
+							</div>
+
+							<article className={styles.linkedCard}>
+								<div className={styles.linkedTop}>
+									<h3 className={styles.linkedTitle}>{linkedItem.title}</h3>
+									{linkedItem.status && (
+										<span className={styles.linkedMetaText}>
+											{getStatusLabel(linkedItem.status)}
 										</span>
-										{linkedItem.status && (
-											<span className="linked-item-status">
-												{getStatusLabel(linkedItem.status)}
-											</span>
-										)}
-									</div>
-									<h4 className="linked-item-title">{linkedItem.title}</h4>
-									{linkedItem.content && (
-										<p className="linked-item-content">{linkedItem.content}</p>
 									)}
-									{linkedItem.description && (
-										<p className="linked-item-content">
-											{linkedItem.description}
+								</div>
+
+								{(linkedItem.content ||
+									linkedItem.description ||
+									linkedItem.preamble) && (
+										<p className={styles.desc}>
+											{linkedItem.content ||
+												linkedItem.description ||
+												linkedItem.preamble}
 										</p>
 									)}
-									{linkedItem.preamble && (
-										<p className="linked-item-content">{linkedItem.preamble}</p>
-									)}
-									<div className="linked-item-meta">
+
+								<div className={styles.linkedFooter}>
+									<div className={styles.linkedMetaRow}>
 										{linkedItem.author && (
 											<span>Autor: {linkedItem.author}</span>
 										)}
 										{linkedItem.createdAt && (
 											<span>
 												Data:{" "}
-												{new Date(linkedItem.createdAt).toLocaleDateString()}
+												{new Date(linkedItem.createdAt).toLocaleDateString(
+													"pl-PL",
+												)}
 											</span>
 										)}
 									</div>
+
 									<button
-										className="btn-goto-linked"
+										type="button"
+										className={`${styles.btn} ${styles.btnGhost}`}
 										onClick={() => {
 											if (vote.linkedItemType === "resolution") {
 												navigate(`/${linkedItem.slug}`);
@@ -501,244 +622,254 @@ export default function VotingPage() {
 											}
 										}}
 									>
-										Zobacz szczegóły →
+										Zobacz dokument →
 									</button>
 								</div>
+							</article>
+						</div>
+					)}
+
+					{!isBatch &&
+						(!vote.linkedItemType || vote.linkedItemType === "none") && (
+							<p className={styles.noLink}>
+								Brak powiązania z uchwałą lub poprawką.
+							</p>
+						)}
+				</section>
+
+				{/* SINGLE – oddawanie głosu */}
+				{isActive && !isBatch && (
+					<section className={`${styles.card} ${styles.section}`}>
+						<div className={styles.sectionHeader}>
+							<h2 className={styles.sectionTitle}>Twój głos</h2>
+						</div>
+
+						{vote.hasVoted ? (
+							<div className={styles.votedBox}>
+								<span>Twój oddany głos:</span>
+								<strong
+									className={`${styles.choiceTag} ${choiceTagClass(vote.myVote)}`}
+								>
+									{formatVote(vote.myVote)}
+								</strong>
+							</div>
+						) : (
+							<div className={styles.choiceGrid}>
+								<button
+									type="button"
+									className={`${styles.choiceBtn} ${styles.choiceFor}`}
+									onClick={() => setPendingVote("for")}
+								>
+									ZA
+								</button>
+								<button
+									type="button"
+									className={`${styles.choiceBtn} ${styles.choiceAgainst}`}
+									onClick={() => setPendingVote("against")}
+								>
+									PRZECIW
+								</button>
+								<button
+									type="button"
+									className={`${styles.choiceBtn} ${styles.choiceAbstain}`}
+									onClick={() => setPendingVote("abstain")}
+								>
+									WSTRZYMANIE
+								</button>
 							</div>
 						)}
+					</section>
+				)}
 
-						{!isBatch &&
-							(!vote.linkedItemType || vote.linkedItemType === "none") && (
-								<div className="voting-linked-item no-link">
-									<p className="no-link-text">
-										Brak powiązania z uchwałą lub poprawką
-									</p>
-								</div>
-							)}
-					</div>
+				{/* BATCH – głosowanie pakietowe */}
+				{isActive && isBatch && (
+					<section className={`${styles.card} ${styles.section}`}>
+						<div className={styles.sectionHeader}>
+							<h2 className={styles.sectionTitle}>Twój głos</h2>
+							<span className={styles.statusTabCount}>
+								{batchSummary.done} / {batchSummary.total} pytań
+							</span>
+						</div>
 
-					{isActive && (
-						<p style={{ fontSize: "1.1rem", marginBottom: "20px" }}>
-							Do końca:
-							<strong> {formatTime(remainingSec)}</strong>
-						</p>
-					)}
-
-					{isUpcoming && (
-						<p style={{ opacity: 0.7 }}>
-							Głosowanie jeszcze się nie rozpoczęło
-						</p>
-					)}
-
-					{/* ============================================================
-					    SINGLE – karta pojedynczego głosu
-					   ============================================================ */}
-					{isActive && !isBatch && (
-						<div className="vote-options">
-							<h3>Twój głos</h3>
-
-							{vote.hasVoted ? (
-								<p>
-									Już zagłosowałeś:
-									<strong> {formatVote(vote.myVote)}</strong>
+						{vote.hasVoted ? (
+							<div className={styles.sectionBlock}>
+								<p className={styles.desc}>
+									Twój głos na pytania w tym pakiecie został zapisany:
 								</p>
-							) : (
-								<div className="vote-buttons">
-									<button
-										className="vote-btn for"
-										onClick={() => setPendingVote("for")}
-									>
-										ZA
-									</button>
-									<button
-										className="vote-btn against"
-										onClick={() => setPendingVote("against")}
-									>
-										PRZECIW
-									</button>
-									<button
-										className="vote-btn abstain"
-										onClick={() => setPendingVote("abstain")}
-									>
-										WSTRZYMANIE
-									</button>
-								</div>
-							)}
-						</div>
-					)}
-
-					{/* ============================================================
-					    BATCH – lista pytań
-					   ============================================================ */}
-					{isActive && isBatch && (
-						<div className="vote-options batch">
-							<div className="batch-header">
-								<h3>Twój głos</h3>
-								<span className="batch-progress">
-									{done} / {total} pytań
-								</span>
+								<ol className={styles.summaryList}>
+									{vote.questions.map((q, idx) => {
+										const myAnswer =
+											vote.myAnswers?.find(
+												(a) => String(a.questionId) === String(q.id),
+											)?.vote || null;
+										return (
+											<li key={q.id} className={styles.summaryItem}>
+												<span className={styles.itemIndex}>{idx + 1}.</span>
+												<span className={styles.summaryText}>{q.text}</span>
+												<span
+													className={`${styles.choiceTag} ${choiceTagClass(myAnswer)}`}
+												>
+													{formatVote(myAnswer)}
+												</span>
+											</li>
+										);
+									})}
+								</ol>
 							</div>
+						) : (
+							<>
+								<ol className={styles.questionsList}>
+									{vote.questions.map((q, idx) => {
+										const answer = batchAnswers[q.id];
+										const linked = linkedItems[q.id];
 
-							{vote.hasVoted ? (
-								<div className="batch-results">
-									<p className="batch-results-title">
-										Już oddałeś głos na wszystkie pytania:
-									</p>
-									<ol className="batch-answers-list">
-										{vote.questions.map((q, idx) => {
-											const myAnswer =
-												vote.myAnswers?.find(
-													(a) => String(a.questionId) === String(q.id),
-												)?.vote || null;
-											return (
-												<li key={q.id} className="batch-answer-row">
-													<span className="batch-answer-idx">{idx + 1}.</span>
-													<span className="batch-answer-text">{q.text}</span>
-													<span
-														className={`batch-answer-value batch-answer-${myAnswer || "none"}`}
+										return (
+											<li key={q.id} className={styles.questionItem}>
+												<div className={styles.questionHead}>
+													<span className={styles.itemIndex}>{idx + 1}.</span>
+													<span className={styles.questionTitle}>{q.text}</span>
+												</div>
+
+												{linked && (
+													<div className={styles.questionLinked}>
+														<span className={styles.itemCategory}>
+															{q.linkedItemType === "resolution"
+																? "Uchwała"
+																: "Poprawka"}
+														</span>
+														<span className={styles.linkedMetaText}>
+															{linked.title ||
+																linked.content?.slice(0, 90) ||
+																`#${q.linkedItemId}`}
+														</span>
+													</div>
+												)}
+
+												<div className={styles.choiceGridCompact}>
+													<button
+														type="button"
+														className={`${styles.choiceBtn} ${styles.choiceFor} ${answer === "for" ? styles.choiceSelected : ""
+															}`}
+														aria-pressed={answer === "for"}
+														onClick={() => setAnswer(q.id, "for")}
 													>
-														{formatVote(myAnswer)}
-													</span>
-												</li>
-											);
-										})}
-									</ol>
+														ZA
+													</button>
+													<button
+														type="button"
+														className={`${styles.choiceBtn} ${styles.choiceAgainst} ${answer === "against" ? styles.choiceSelected : ""
+															}`}
+														aria-pressed={answer === "against"}
+														onClick={() => setAnswer(q.id, "against")}
+													>
+														PRZECIW
+													</button>
+													<button
+														type="button"
+														className={`${styles.choiceBtn} ${styles.choiceAbstain} ${answer === "abstain" ? styles.choiceSelected : ""
+															}`}
+														aria-pressed={answer === "abstain"}
+														onClick={() => setAnswer(q.id, "abstain")}
+													>
+														WSTRZYMANIE
+													</button>
+												</div>
+											</li>
+										);
+									})}
+								</ol>
+
+								<div className={styles.batchActions}>
+									<button
+										type="button"
+										className={`${styles.btn} ${styles.btnPrimary}`}
+										disabled={!batchSummary.complete}
+										onClick={() => setShowBatchConfirm(true)}
+									>
+										{batchSummary.complete
+											? "Zatwierdź wszystkie głosy"
+											: `Uzupełnij wszystkie pytania (${batchSummary.done}/${batchSummary.total})`}
+									</button>
 								</div>
-							) : (
-								<>
-									<ol className="batch-questions-list">
-										{vote.questions.map((q, idx) => {
-											const answer = batchAnswers[q.id];
-											const linked = linkedItems[q.id];
+							</>
+						)}
+					</section>
+				)}
 
-											return (
-												<li key={q.id} className="batch-question-item">
-													<div className="batch-question-head">
-														<span className="batch-question-idx">
-															{idx + 1}
-														</span>
-														<span className="batch-question-text">
-															{q.text}
-														</span>
-													</div>
-
-													{linked && (
-														<div className="batch-question-linked">
-															<span className="batch-linked-badge">
-																{q.linkedItemType === "resolution"
-																	? "Uchwała"
-																	: "Poprawka"}
-															</span>
-															<span className="batch-linked-title">
-																{linked.title ||
-																	linked.content?.substring(0, 80) ||
-																	`#${q.linkedItemId}`}
-															</span>
-														</div>
-													)}
-
-													<div className="batch-vote-buttons">
-														<button
-															type="button"
-															className={`vote-btn for ${
-																answer === "for" ? "selected" : ""
-															}`}
-															onClick={() => setAnswer(q.id, "for")}
-														>
-															ZA
-														</button>
-														<button
-															type="button"
-															className={`vote-btn against ${
-																answer === "against" ? "selected" : ""
-															}`}
-															onClick={() => setAnswer(q.id, "against")}
-														>
-															PRZECIW
-														</button>
-														<button
-															type="button"
-															className={`vote-btn abstain ${
-																answer === "abstain" ? "selected" : ""
-															}`}
-															onClick={() => setAnswer(q.id, "abstain")}
-														>
-															WSTRZYMANIE
-														</button>
-													</div>
-												</li>
-											);
-										})}
-									</ol>
-
-									<div className="batch-submit-row">
-										<button
-											type="button"
-											className="batch-submit-btn"
-											disabled={!isBatchComplete()}
-											onClick={() => setShowBatchConfirm(true)}
-										>
-											{isBatchComplete()
-												? "Zatwierdź wszystkie głosy"
-												: `Uzupełnij wszystkie pytania (${done}/${total})`}
-										</button>
-									</div>
-								</>
-							)}
-						</div>
-					)}
-
-					{isFinished && (
-						<div className="voting-finished">
-							<h3>Głosowanie zakończone</h3>
-							<p>Wyniki zostaną przedstawione na stronie głosowań.</p>
-						</div>
-					)}
-				</div>
+				{isFinished && (
+					<section className={`${styles.card} ${styles.section}`}>
+						<h2 className={styles.sectionTitle}>Głosowanie zakończone</h2>
+						<p className={styles.desc}>
+							Przyjmowanie głosów zostało zakończone. Wyniki są dostępne na
+							liście głosowań.
+						</p>
+					</section>
+				)}
 			</div>
 
-			{/* ============================================================
-			    Modal potwierdzenia – SINGLE
-			   ============================================================ */}
+			{/* Modal potwierdzenia – SINGLE */}
 			{pendingVote && isActive && !isBatch && (
-				<div className="modal-backdrop">
-					<div className="modal">
-						<h3>Potwierdź głos</h3>
-						<p>
-							Czy na pewno chcesz zagłosować:
-							<strong> {formatVote(pendingVote)}</strong>?
+				<div
+					className={styles.modalOverlay}
+					role="dialog"
+					aria-modal="true"
+					aria-labelledby="vp-single-modal-title"
+				>
+					<div className={styles.modal}>
+						<h3 id="vp-single-modal-title" className={styles.modalTitle}>
+							Potwierdź głos
+						</h3>
+						<p className={styles.modalText}>
+							Wybrana opcja: <strong>{formatVote(pendingVote)}</strong>. Czy
+							potwierdzasz oddanie głosu?
 						</p>
-						<div className="modal-actions">
-							<button onClick={() => setPendingVote(null)}>Anuluj</button>
-							<button onClick={confirmVote} className="confirm">
-								Potwierdź
+						<div className={styles.modalActions}>
+							<button
+								type="button"
+								className={`${styles.btn} ${styles.btnGhost}`}
+								disabled={submitting}
+								onClick={() => setPendingVote(null)}
+							>
+								Anuluj
+							</button>
+							<button
+								type="button"
+								className={`${styles.btn} ${styles.btnPrimary}`}
+								disabled={submitting}
+								onClick={confirmVote}
+							>
+								{submitting ? "Wysyłanie…" : "Potwierdź"}
 							</button>
 						</div>
 					</div>
 				</div>
 			)}
 
-			{/* ============================================================
-			    Modal potwierdzenia – BATCH
-			   ============================================================ */}
+			{/* Modal potwierdzenia – BATCH */}
 			{showBatchConfirm && isActive && isBatch && (
-				<div className="modal-backdrop">
-					<div className="modal batch-confirm-modal">
-						<h3>Potwierdź wszystkie głosy</h3>
-						<p className="modal-lead">
-							Sprawdź swoje odpowiedzi. Po zatwierdzeniu nie będzie można ich
-							zmienić.
+				<div
+					className={styles.modalOverlay}
+					role="dialog"
+					aria-modal="true"
+					aria-labelledby="vp-batch-modal-title"
+				>
+					<div className={`${styles.modal} ${styles.modalWide}`}>
+						<h3 id="vp-batch-modal-title" className={styles.modalTitle}>
+							Potwierdź wszystkie głosy
+						</h3>
+						<p className={styles.modalText}>
+							Po zatwierdzeniu głosów nie będzie można ich zmienić.
 						</p>
 
-						<ol className="batch-confirm-list">
+						<ol className={`${styles.summaryList} ${styles.summaryListModal}`}>
 							{vote.questions.map((q, idx) => (
-								<li key={q.id} className="batch-confirm-row">
-									<span className="batch-confirm-idx">{idx + 1}.</span>
-									<span className="batch-confirm-text">{q.text}</span>
+								<li key={q.id} className={styles.summaryItem}>
+									<span className={styles.itemIndex}>{idx + 1}.</span>
+									<span className={styles.summaryText}>{q.text}</span>
 									<span
-										className={`batch-confirm-value batch-answer-${
-											batchAnswers[q.id] || "none"
-										}`}
+										className={`${styles.choiceTag} ${choiceTagClass(
+											batchAnswers[q.id],
+										)}`}
 									>
 										{formatVote(batchAnswers[q.id])}
 									</span>
@@ -746,10 +877,22 @@ export default function VotingPage() {
 							))}
 						</ol>
 
-						<div className="modal-actions">
-							<button onClick={() => setShowBatchConfirm(false)}>Anuluj</button>
-							<button onClick={confirmBatchVote} className="confirm">
-								Zatwierdź wszystkie
+						<div className={styles.modalActions}>
+							<button
+								type="button"
+								className={`${styles.btn} ${styles.btnGhost}`}
+								disabled={submitting}
+								onClick={() => setShowBatchConfirm(false)}
+							>
+								Anuluj
+							</button>
+							<button
+								type="button"
+								className={`${styles.btn} ${styles.btnPrimary}`}
+								disabled={submitting}
+								onClick={confirmBatchVote}
+							>
+								{submitting ? "Wysyłanie…" : "Zatwierdź wszystkie"}
 							</button>
 						</div>
 					</div>

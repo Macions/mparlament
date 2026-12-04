@@ -86,8 +86,10 @@ export default function AppRoutes() {
 				/>
 
 				<Route path="/glosowania" element={<VotingList />} />
+				<Route path="/glosowania/:id" element={<VotingPage />} />
 				<Route path="/glosowanie/:id" element={<VotingPage />} />
 				<Route path="/glosowania/nowe" element={<CreateVoting />} />
+				<Route path="/glosowania/:id/edytuj" element={<CreateVoting />} />
 
 				<Route
 					path="/glosowanie/:id/szczegoly"

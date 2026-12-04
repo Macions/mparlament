@@ -592,18 +592,34 @@ export default function ResolutionDetails() {
 
 	const amendmentsByKey = useMemo(() => {
 		const map = new Map();
+		const pushToKey = (k, item) => {
+			if (!k) return;
+			if (!map.has(k)) map.set(k, []);
+			map.get(k).push(item);
+		};
+
 		for (const a of amendments) {
 			const target = parseTarget(a.target);
 			const key = normalizeTargetKey(target);
-			if (!map.has(key)) map.set(key, []);
-			map.get(key).push({
+			const item = {
 				...a,
 				changes: parseChanges(a.changes),
-			});
+			};
+
+			const chapterPart = target?.chapter_id ?? target?.chapterId;
+			if (
+				chapterPart &&
+				key &&
+				!key.startsWith(`${chapterPart}__`) &&
+				!key.startsWith("chapter__")
+			) {
+				pushToKey(`${chapterPart}__${key}`, item);
+			} else {
+				pushToKey(key, item);
+			}
 		}
 		return map;
 	}, [amendments]);
-
 	if (loading) {
 		return (
 			<div className={styles.page}>
@@ -647,7 +663,9 @@ export default function ResolutionDetails() {
 						? `chapter__${panelContext.chapterId}`
 						: panelContext.type === "point"
 							? `${panelContext.articleId}__line_${panelContext.pointIndex}`
-							: panelContext.articleId,
+							: panelContext.chapterId
+								? `${panelContext.chapterId}__${panelContext.articleId}`
+								: panelContext.articleId,
 		) ?? [])
 		: [];
 
@@ -1162,8 +1180,9 @@ export default function ResolutionDetails() {
 									</header>
 
 									{(chapter.articles || []).map((article, artIndex) => {
+										const scopedKey = `${chapterId}__${article.id}`;
 										const articleAmendments =
-											amendmentsByKey.get(article.id) ?? [];
+											amendmentsByKey.get(scopedKey) ?? [];
 										return (
 											<div
 												key={article.id || artIndex}
@@ -1268,8 +1287,8 @@ export default function ResolutionDetails() {
 																					: "Dodaj poprawkę do punktu"
 																			}
 																			className={`${styles.pointAmendBtn} ${pointAmendments.length > 0
-																					? styles.pointAmendBtnActive
-																					: ""
+																				? styles.pointAmendBtnActive
+																				: ""
 																				}`}
 																			onClick={() =>
 																				openAmendmentPanel({

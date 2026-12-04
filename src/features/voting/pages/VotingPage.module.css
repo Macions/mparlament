@@ -1,0 +1,616 @@
+/* ─────────────────────────────────────────────
+   Strona i typografia – spójna z resztą projektu
+   ───────────────────────────────────────────── */
+.page {
+	max-width: 1080px;
+	margin: 0 auto;
+	padding: 40px 24px 80px;
+	color: #1a1a1a;
+	background: #fbfaf7;
+	font-family:
+		"Inter",
+		"Segoe UI",
+		system-ui,
+		-apple-system,
+		sans-serif;
+	font-feature-settings: "ss01", "cv11";
+}
+
+/* ─────────────────────────────────────────────
+   Nagłówek
+   ───────────────────────────────────────────── */
+.topbar {
+	display: flex;
+	align-items: flex-end;
+	justify-content: space-between;
+	gap: 24px;
+	padding-bottom: 20px;
+	border-bottom: 1px solid #e6e2da;
+	margin-bottom: 24px;
+}
+
+.topbarMain {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+}
+
+.eyebrow {
+	margin: 0;
+	font-size: 12px;
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+	color: #8a8378;
+	font-weight: 500;
+}
+
+.title {
+	margin: 0;
+	font-family: "Source Serif 4", "Iowan Old Style", Georgia, serif;
+	font-size: 38px;
+	line-height: 1.12;
+	font-weight: 600;
+	letter-spacing: -0.02em;
+	color: #14110c;
+}
+
+.topbarSide {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 10px;
+	flex-shrink: 0;
+}
+
+/* ─────────────────────────────────────────────
+   Sekcje, karty i metadane
+   ───────────────────────────────────────────── */
+.section {
+	margin-bottom: 24px;
+}
+
+.sectionBlock {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.sectionHeader {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	margin-bottom: 14px;
+}
+
+.sectionTitle {
+	margin: 0;
+	font-family: "Source Serif 4", "Iowan Old Style", Georgia, serif;
+	font-size: 22px;
+	line-height: 1.25;
+	font-weight: 600;
+	color: #14110c;
+}
+
+.card {
+	background: #fff;
+	border: 1px solid #e6e2da;
+	border-left: 3px solid #9e978a;
+	border-radius: 6px;
+	padding: 20px 22px;
+	display: flex;
+	flex-direction: column;
+	gap: 18px;
+}
+
+.desc {
+	margin: 0;
+	font-size: 14px;
+	line-height: 1.55;
+	color: #4d473e;
+	white-space: pre-line;
+}
+
+.fieldLabel {
+	font-size: 12px;
+	font-weight: 500;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: #8a8378;
+}
+
+.metaGrid {
+	margin: 0;
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+	gap: 12px;
+}
+
+.metaBox {
+	background: #fbfaf7;
+	border: 1px solid #e6e2da;
+	border-radius: 6px;
+	padding: 12px 14px;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.metaValue {
+	margin: 0;
+	font-size: 14px;
+	font-weight: 600;
+	color: #14110c;
+}
+
+/* ─────────────────────────────────────────────
+   Bannery statusu czasu głosowania
+   ───────────────────────────────────────────── */
+.liveBanner {
+	padding: 12px 16px;
+	margin-bottom: 20px;
+	background: #f5ecd7;
+	border: 1px solid #e5d4ad;
+	border-left: 3px solid #b88324;
+	border-radius: 6px;
+	color: #7a5514;
+	font-size: 14px;
+	font-variant-numeric: tabular-nums;
+}
+
+.infoBanner {
+	padding: 12px 16px;
+	margin-bottom: 20px;
+	background: #fff;
+	border: 1px solid #e6e2da;
+	border-radius: 6px;
+	color: #5e574d;
+	font-size: 14px;
+}
+
+/* ─────────────────────────────────────────────
+   Powiązany dokument
+   ───────────────────────────────────────────── */
+.linkedSection {
+	padding-top: 16px;
+	border-top: 1px solid #e6e2da;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.linkedCard {
+	background: #fbfaf7;
+	border: 1px solid #e6e2da;
+	border-radius: 6px;
+	padding: 16px;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.linkedTop {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.linkedTitle {
+	margin: 0;
+	font-family: "Source Serif 4", "Iowan Old Style", Georgia, serif;
+	font-size: 18px;
+	line-height: 1.35;
+	font-weight: 600;
+	color: #14110c;
+}
+
+.linkedMetaText {
+	font-size: 13px;
+	color: #6b655b;
+}
+
+.linkedFooter {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding-top: 10px;
+	border-top: 1px solid #e6e2da;
+}
+
+.linkedMetaRow {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 14px;
+	font-size: 13px;
+	color: #6b655b;
+}
+
+.noLink {
+	margin: 0;
+	padding-top: 12px;
+	border-top: 1px solid #e6e2da;
+	font-size: 13px;
+	color: #8a8378;
+}
+
+/* ─────────────────────────────────────────────
+   Oddawanie głosu (single & batch)
+   ───────────────────────────────────────────── */
+.votedBox {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 10px;
+	padding: 14px 16px;
+	background: #e7f0e8;
+	border: 1px solid #c6dcc8;
+	border-radius: 6px;
+	color: #2f5c3a;
+	font-size: 14px;
+	font-weight: 500;
+}
+
+.choiceGrid {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 12px;
+}
+
+.choiceGridCompact {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 10px;
+}
+
+.choiceBtn {
+	height: 44px;
+	padding: 0 14px;
+	border-radius: 6px;
+	border: 1px solid #d9d3c8;
+	background: #fbfaf7;
+	color: #14110c;
+	font-size: 13px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	cursor: pointer;
+	transition:
+		background 120ms ease,
+		border-color 120ms ease,
+		color 120ms ease;
+}
+
+.choiceFor:hover,
+.choiceFor.choiceSelected {
+	background: #e7f0e8;
+	border-color: #3f7a4e;
+	color: #2f5c3a;
+}
+
+.choiceAgainst:hover,
+.choiceAgainst.choiceSelected {
+	background: #f4e6e2;
+	border-color: #8a2f24;
+	color: #8a2f24;
+}
+
+.choiceAbstain:hover,
+.choiceAbstain.choiceSelected {
+	background: #f5ecd7;
+	border-color: #b88324;
+	color: #7a5514;
+}
+
+.questionsList {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.questionItem {
+	background: #fbfaf7;
+	border: 1px solid #e6e2da;
+	border-left: 3px solid #9e978a;
+	border-radius: 6px;
+	padding: 16px;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.questionHead {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+}
+
+.questionTitle {
+	font-family: "Source Serif 4", "Iowan Old Style", Georgia, serif;
+	font-size: 17px;
+	line-height: 1.35;
+	font-weight: 600;
+	color: #14110c;
+}
+
+.questionLinked {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	font-size: 13px;
+}
+
+.batchActions {
+	display: flex;
+	justify-content: flex-end;
+	padding-top: 6px;
+}
+
+.summaryList {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.summaryListModal {
+	max-height: 300px;
+	overflow-y: auto;
+	margin-bottom: 18px;
+}
+
+.summaryItem {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 10px 12px;
+	background: #fff;
+	border: 1px solid #e6e2da;
+	border-radius: 6px;
+	font-size: 14px;
+}
+
+.summaryText {
+	flex: 1;
+	color: #14110c;
+}
+
+.itemIndex {
+	font-size: 13px;
+	font-weight: 600;
+	color: #8a8378;
+	font-variant-numeric: tabular-nums;
+}
+
+.itemCategory {
+	font-weight: 600;
+	color: #5e574d;
+	font-size: 12px;
+}
+
+.statusTabCount {
+	font-size: 12px;
+	color: #5e574d;
+	font-variant-numeric: tabular-nums;
+	background: #f0ece4;
+	border-radius: 999px;
+	padding: 2px 10px;
+}
+
+/* ─────────────────────────────────────────────
+   Statusy, etykiety i przyciski
+   ───────────────────────────────────────────── */
+.pill {
+	display: inline-flex;
+	align-items: center;
+	height: 24px;
+	padding: 0 10px;
+	border-radius: 4px;
+	font-size: 12px;
+	font-weight: 500;
+	letter-spacing: 0.02em;
+	white-space: nowrap;
+}
+
+.pillOk {
+	color: #2f5c3a;
+	background: #e7f0e8;
+}
+
+.pillWarn {
+	color: #7a5514;
+	background: #f5ecd7;
+}
+
+.pillNeutral {
+	color: #4d473e;
+	background: #edeae3;
+}
+
+.choiceTag {
+	display: inline-flex;
+	align-items: center;
+	height: 24px;
+	padding: 0 10px;
+	border-radius: 4px;
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: 0.03em;
+	white-space: nowrap;
+}
+
+.choiceTagFor {
+	color: #2f5c3a;
+	background: #e7f0e8;
+}
+
+.choiceTagAgainst {
+	color: #8a2f24;
+	background: #f4e6e2;
+}
+
+.choiceTagAbstain {
+	color: #7a5514;
+	background: #f5ecd7;
+}
+
+.choiceTagNone {
+	color: #4d473e;
+	background: #edeae3;
+}
+
+.btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	height: 34px;
+	padding: 0 14px;
+	border-radius: 6px;
+	font-size: 13px;
+	font-weight: 500;
+	text-decoration: none;
+	cursor: pointer;
+	transition:
+		background 120ms ease,
+		border-color 120ms ease,
+		color 120ms ease;
+}
+
+.btn:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+
+.btnPrimary {
+	border: 1px solid #14110c;
+	background: #14110c;
+	color: #fbfaf7;
+}
+
+.btnPrimary:hover:not(:disabled) {
+	background: #2b251c;
+	border-color: #2b251c;
+}
+
+.btnGhost {
+	border: 1px solid #d9d3c8;
+	background: #fff;
+	color: #14110c;
+}
+
+.btnGhost:hover:not(:disabled) {
+	background: #14110c;
+	border-color: #14110c;
+	color: #fbfaf7;
+}
+
+/* ─────────────────────────────────────────────
+   Modale i stany
+   ───────────────────────────────────────────── */
+.modalOverlay {
+	position: fixed;
+	inset: 0;
+	background: rgba(20, 17, 12, 0.45);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 20px;
+	z-index: 50;
+}
+
+.modal {
+	width: 100%;
+	max-width: 440px;
+	background: #fbfaf7;
+	border: 1px solid #e6e2da;
+	border-radius: 8px;
+	padding: 24px;
+	box-shadow: 0 12px 32px rgba(20, 17, 12, 0.16);
+}
+
+.modalWide {
+	max-width: 620px;
+}
+
+.modalTitle {
+	margin: 0 0 8px;
+	font-family: "Source Serif 4", "Iowan Old Style", Georgia, serif;
+	font-size: 22px;
+	font-weight: 600;
+	color: #14110c;
+}
+
+.modalText {
+	margin: 0 0 18px;
+	font-size: 14px;
+	line-height: 1.5;
+	color: #5e574d;
+}
+
+.modalActions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 10px;
+}
+
+.muted {
+	color: #8a8378;
+	font-size: 14px;
+	padding: 40px 0;
+	text-align: center;
+}
+
+.error {
+	padding: 12px 16px;
+	margin-bottom: 20px;
+	background: #f4e6e2;
+	border: 1px solid #e0c8c1;
+	border-radius: 6px;
+	color: #8a2f24;
+	font-size: 14px;
+}
+
+/* ─────────────────────────────────────────────
+   Responsywność
+   ───────────────────────────────────────────── */
+@media (max-width: 720px) {
+	.page {
+		padding: 24px 16px 56px;
+	}
+
+	.topbar {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 12px;
+	}
+
+	.topbarSide {
+		width: 100%;
+		justify-content: flex-start;
+	}
+
+	.title {
+		font-size: 32px;
+	}
+
+	.choiceGrid,
+	.choiceGridCompact {
+		grid-template-columns: 1fr;
+	}
+
+	.summaryItem {
+		flex-direction: column;
+		align-items: flex-start;
+	}
+}
