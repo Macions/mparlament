@@ -524,6 +524,7 @@
 	color: #2f5c3a;
 	font-size: 14px;
 }
+
 .rosterExcluded {
 	opacity: 0.72;
 }
@@ -531,4 +532,28 @@
 .pillExcluded {
 	color: #8a2f24;
 	background: #f4e6e2;
+}
+
+/* ─────────────────────────────────────────────
+   Wyniki głosowania (PRZESZŁO / NIE PRZESZŁO / REMIS)
+   ───────────────────────────────────────────── */
+.pillBad {
+	color: #8a2f24;
+	background: #f4e6e2;
+}
+
+.resultCardOk {
+	border-left-color: #2f5c3a;
+}
+
+.resultCardBad {
+	border-left-color: #8a2f24;
+}
+
+.resultCardWarn {
+	border-left-color: #7a5514;
+}
+
+.resultCardNeutral {
+	border-left-color: #9e978a;
 }

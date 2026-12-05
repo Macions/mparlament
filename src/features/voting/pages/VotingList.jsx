@@ -330,6 +330,15 @@ function StatusPill({ status }) {
 	);
 }
 
+function compareNaturalTitle(a, b) {
+	const titleA = String(a?.title ?? "").trim();
+	const titleB = String(b?.title ?? "").trim();
+	return titleA.localeCompare(titleB, "pl", {
+		numeric: true,
+		sensitivity: "base",
+	});
+}
+
 /* ─── Component ─── */
 
 export default function Votings() {
@@ -337,7 +346,7 @@ export default function Votings() {
 	const [filter, setFilter] = useState("all");
 	const [categoryFilter, setCategoryFilter] = useState("all");
 	const [search, setSearch] = useState("");
-	const [sortBy, setSortBy] = useState("newest");
+	const [sortBy, setSortBy] = useState("title");
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState("");
 	const [notice, setNotice] = useState("");
@@ -349,6 +358,8 @@ export default function Votings() {
 	// Lista obecnych na aktualnym posiedzeniu
 	const [presentUserIds, setPresentUserIds] = useState(null);
 	const [presentPeople, setPresentPeople] = useState([]);
+	const [loadingAttendance, setLoadingAttendance] = useState(false);
+	const [attendanceRefreshNotice, setAttendanceRefreshNotice] = useState("");
 
 	const [archivingId, setArchivingId] = useState(null);
 	const [showArchiveModal, setShowArchiveModal] = useState(false);
@@ -401,17 +412,71 @@ export default function Votings() {
 		fetchMe();
 	}, [token]);
 
-	/* Pobierz listę obecności z aktualnej sesji (jako fallback, gdy głosowanie nie ma własnej listy) */
-	useEffect(() => {
-		if (!token) return;
-		async function fetchSessionPresence() {
+	/* Pobierz listę obecności z bazy (dla sesji głosowania lub bieżącej sesji) */
+	const fetchSessionPresence = useCallback(
+		async (targetVote = null, showFeedback = false) => {
+			if (!token) return;
+			setLoadingAttendance(true);
+			if (showFeedback) setAttendanceRefreshNotice("");
+
 			try {
+				const sessionId =
+					targetVote?.sessionId ?? targetVote?.session_id ?? null;
+
+				if (sessionId) {
+					const attRes = await fetch(
+						`/api/attendance?sessionId=${encodeURIComponent(sessionId)}`,
+						{ headers: { Authorization: `Bearer ${token}` } },
+					);
+					if (attRes.ok) {
+						const attData = await attRes.json().catch(() => ({}));
+						const rows = Array.isArray(attData?.rows)
+							? attData.rows
+							: Array.isArray(attData?.attendance)
+								? attData.attendance
+								: Array.isArray(attData)
+									? attData
+									: [];
+						const presentRows = rows.filter(
+							(r) => r.status === "present" || r.status === "late",
+						);
+						const normalizedList = presentRows
+							.map((r, idx) =>
+								normalizePerson(
+									{
+										...r,
+										id: r.userId ?? r.user_id ?? r.user?.id ?? r.id,
+										name: r.name || r.user?.name || r.email,
+										club: r.club || r.user?.club || "",
+									},
+									idx,
+								),
+							)
+							.filter(Boolean);
+
+						const uniqueMap = new Map();
+						for (const p of normalizedList) {
+							if (!uniqueMap.has(p.id)) uniqueMap.set(p.id, p);
+						}
+						const deduped = Array.from(uniqueMap.values());
+						setPresentPeople(deduped);
+						setPresentUserIds(new Set(deduped.map((p) => String(p.id))));
+						if (showFeedback) {
+							setAttendanceRefreshNotice(
+								`Pobrano z bazy: ${deduped.length} obecnych.`,
+							);
+						}
+						return;
+					}
+				}
+
 				const res = await fetch("/api/sessions/current", {
 					headers: { Authorization: `Bearer ${token}` },
 				});
 				if (!res.ok) return;
 				const raw = await res.json();
-				const data = raw?.session && typeof raw.session === "object" ? raw.session : raw;
+				const data =
+					raw?.session && typeof raw.session === "object" ? raw.session : raw;
 
 				const rawPresent =
 					data?.presentUsers ??
@@ -434,13 +499,24 @@ export default function Votings() {
 					const deduped = Array.from(uniqueMap.values());
 					setPresentPeople(deduped);
 					setPresentUserIds(new Set(deduped.map((p) => String(p.id))));
+					if (showFeedback) {
+						setAttendanceRefreshNotice(
+							`Pobrano z bazy: ${deduped.length} obecnych.`,
+						);
+					}
 				}
 			} catch {
 				// brak listy obecności nie przerywa działania widoku
+			} finally {
+				setLoadingAttendance(false);
 			}
-		}
+		},
+		[token],
+	);
+
+	useEffect(() => {
 		fetchSessionPresence();
-	}, [token]);
+	}, [fetchSessionPresence]);
 
 	/* Pobierz głosowania */
 	const fetchVotings = useCallback(async () => {
@@ -493,6 +569,7 @@ export default function Votings() {
 	const openActivateModal = (vote) => {
 		setError("");
 		setNotice("");
+		setAttendanceRefreshNotice("");
 		setActivatingVote(vote);
 		setActivationDurationMinutes(15);
 		setActivationStartDelayMinutes(0);
@@ -506,6 +583,7 @@ export default function Votings() {
 		).map(String);
 		setExcludedIds(initialExcluded);
 		setShowActivateModal(true);
+		fetchSessionPresence(vote, false);
 	};
 
 	const closeActivateModal = () => {
@@ -513,6 +591,7 @@ export default function Votings() {
 		setShowActivateModal(false);
 		setActivatingVote(null);
 		setEligibleSearch("");
+		setAttendanceRefreshNotice("");
 	};
 
 	const toggleExcludePerson = (personId) => {
@@ -529,6 +608,11 @@ export default function Votings() {
 		if (!activatingVote) return [];
 
 		let baseList = [];
+		const accessType = getVoteAccessType(activatingVote);
+		const memberIds = parseJsonArray(
+			activatingVote.selectedMembers ?? activatingVote.members,
+		).map(String);
+
 		if (
 			Array.isArray(activatingVote.eligibleUsers) &&
 			activatingVote.eligibleUsers.length > 0
@@ -537,11 +621,6 @@ export default function Votings() {
 				.map((item, idx) => normalizePerson(item, idx))
 				.filter(Boolean);
 		} else {
-			const accessType = getVoteAccessType(activatingVote);
-			const memberIds = parseJsonArray(
-				activatingVote.selectedMembers ?? activatingVote.members,
-			).map(String);
-
 			baseList = presentPeople;
 			if (
 				(accessType === "members" || baseList.length === 0) &&
@@ -645,6 +724,7 @@ export default function Votings() {
 			setShowActivateModal(false);
 			setActivatingVote(null);
 			setEligibleSearch("");
+			setAttendanceRefreshNotice("");
 			setNotice(
 				excludedIds.length > 0
 					? `Głosowanie zostało aktywowane (czas: ${safeDurationMin} min, wykluczono: ${excludedIds.length}).`
@@ -761,16 +841,11 @@ export default function Votings() {
 			switch (sortBy) {
 				case "oldest":
 					return startA - startB || idDiff;
-				case "title":
-					return (
-						String(a?.title ?? "").localeCompare(
-							String(b?.title ?? ""),
-							"pl",
-						) || idDiff
-					);
 				case "newest":
-				default:
 					return startB - startA || -idDiff;
+				case "title":
+				default:
+					return compareNaturalTitle(a, b) || startA - startB || idDiff;
 			}
 		});
 	}, [votes, now, filter, categoryFilter, search, sortBy, isAdmin, user, presentUserIds]);
@@ -1098,7 +1173,7 @@ export default function Votings() {
 				)}
 			</div>
 
-			{/* Modal aktywacji: czas trwania + wykluczenia z listy obecności */}
+			{/* Modal aktywacji: czas trwania + odświeżenie obecności + wykluczenia */}
 			{showActivateModal && activatingVote && (
 				<div
 					className={styles.modalOverlay}
@@ -1141,8 +1216,8 @@ export default function Votings() {
 										key={mins}
 										type="button"
 										className={`${styles.btn} ${activationDurationMinutes === mins
-												? styles.btnPrimary
-												: styles.btnGhost
+											? styles.btnPrimary
+											: styles.btnGhost
 											}`}
 										onClick={() => setActivationDurationMinutes(mins)}
 									>
@@ -1170,60 +1245,62 @@ export default function Votings() {
 							</label>
 
 							<div className={styles.field}>
-								<span className={styles.fieldLabel}>
-									Uprawnieni ({activeEligibleCount} z {eligiblePeople.length} ·
-									wykluczono: {excludedIds.length})
-								</span>
+								<div className={styles.itemActions}>
+									<button
+										type="button"
+										className={`${styles.btn} ${styles.btnGhost}`}
+										disabled={loadingAttendance || activatingSubmitting}
+										onClick={() => fetchSessionPresence(activatingVote, true)}
+									>
+										{loadingAttendance
+											? "Pobieranie obecności…"
+											: "Pobierz ponownie listę obecności z bazy"}
+									</button>
+									<span className={styles.muted}>
+										Uprawnionych po wykluczeniach: {activeEligibleCount}
+									</span>
+								</div>
+								{attendanceRefreshNotice && (
+									<p className={styles.muted}>{attendanceRefreshNotice}</p>
+								)}
+							</div>
 
-								<input
-									type="search"
-									className={styles.input}
-									placeholder="Filtruj osoby po nazwisku lub klubie…"
-									value={eligibleSearch}
-									onChange={(e) => setEligibleSearch(e.target.value)}
-								/>
-
-								{eligiblePeople.length === 0 ? (
-									<p className={styles.muted}>
-										Brak załadowanej listy obecności / uprawnionych dla tego
-										głosowania.
-									</p>
-								) : (
-									<ul className={styles.eligibleList}>
+							{eligiblePeople.length > 0 && (
+								<div className={styles.field}>
+									<label className={styles.field}>
+										<span className={styles.fieldLabel}>
+											Osoby uprawnione (zaznaczone = wykluczone)
+										</span>
+										<input
+											type="search"
+											className={styles.input}
+											placeholder="Filtruj osoby po imieniu, nazwisku lub klubie…"
+											value={eligibleSearch}
+											onChange={(e) => setEligibleSearch(e.target.value)}
+										/>
+									</label>
+									<ul className={styles.list}>
 										{eligiblePeople.map((person) => {
-											const isExcluded = excludedIds.includes(
-												String(person.id),
-											);
+											const isExcluded = excludedIds.includes(String(person.id));
 											return (
-												<li
-													key={person.id}
-													className={`${styles.eligibleRow} ${isExcluded ? styles["eligibleRow--excluded"] : ""
-														}`}
-												>
-													<div className={styles.eligibleInfo}>
-														<strong>{person.name}</strong>
-														{(person.club || person.role) && (
-															<span className={styles.eligibleMeta}>
-																{[person.club, person.role]
-																	.filter(Boolean)
-																	.join(" · ")}
-															</span>
-														)}
-													</div>
-													<button
-														type="button"
-														className={`${styles.btn} ${isExcluded ? styles.btnGhost : styles.btnDanger
-															}`}
-														onClick={() => toggleExcludePerson(person.id)}
-													>
-														{isExcluded ? "Przywróć" : "Wyklucz"}
-													</button>
+												<li key={person.id} className={styles.item}>
+													<label className={styles.field}>
+														<span>
+															<input
+																type="checkbox"
+																checked={isExcluded}
+																onChange={() => toggleExcludePerson(person.id)}
+															/>{" "}
+															<strong>{person.name}</strong>
+															{person.club ? ` (${person.club})` : ""}
+														</span>
+													</label>
 												</li>
 											);
 										})}
 									</ul>
-								)}
-							</div>
+								</div>
+							)}
 						</div>
 
 						<div className={styles.modalActions}>
@@ -1240,7 +1317,7 @@ export default function Votings() {
 								className={`${styles.btn} ${styles.btnPrimary}`}
 								disabled={activatingSubmitting}
 							>
-								{activatingSubmitting ? "Aktywowanie…" : "Aktywuj"}
+								{activatingSubmitting ? "Aktywowanie…" : "Aktywuj głosowanie"}
 							</button>
 						</div>
 					</form>
@@ -1248,7 +1325,7 @@ export default function Votings() {
 			)}
 
 			{/* Modal archiwizacji */}
-			{showArchiveModal && archivingId && (
+			{showArchiveModal && archivingId != null && (
 				<div
 					className={styles.modalOverlay}
 					role="dialog"
@@ -1260,7 +1337,8 @@ export default function Votings() {
 							Archiwizuj głosowanie
 						</h2>
 						<p className={styles.modalText}>
-							Czy na pewno chcesz przenieść to głosowanie do archiwum?
+							Czy na pewno zarchiwizować to głosowanie? Zostanie przeniesione do
+							zakładki „Zarchiwizowane”.
 						</p>
 						<div className={styles.modalActions}>
 							<button
@@ -1278,7 +1356,7 @@ export default function Votings() {
 								className={`${styles.btn} ${styles.btnPrimary}`}
 								onClick={() => handleArchive(archivingId)}
 							>
-								Archiwizuj
+								Potwierdź archiwizację
 							</button>
 						</div>
 					</div>

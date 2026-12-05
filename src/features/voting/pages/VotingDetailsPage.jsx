@@ -293,19 +293,19 @@ function getVoteQuestionsInOrder(vote, linkedItems = {}) {
 			const options =
 				rawOptions && rawOptions.length > 0
 					? rawOptions.map((opt, oIdx) =>
-							typeof opt === "string"
-								? { id: opt, label: opt, order: oIdx + 1 }
-								: {
-										id: opt?.id ?? opt?.value ?? oIdx,
-										label: opt?.label ?? opt?.text ?? opt?.title ?? String(opt),
-										order: oIdx + 1,
-									},
-						)
+						typeof opt === "string"
+							? { id: opt, label: opt, order: oIdx + 1 }
+							: {
+								id: opt?.id ?? opt?.value ?? oIdx,
+								label: opt?.label ?? opt?.text ?? opt?.title ?? String(opt),
+								order: oIdx + 1,
+							},
+					)
 					: [
-							{ id: "for", label: "ZA", order: 1 },
-							{ id: "against", label: "PRZECIW", order: 2 },
-							{ id: "abstain", label: "WSTRZYMANIE", order: 3 },
-						];
+						{ id: "for", label: "ZA", order: 1 },
+						{ id: "against", label: "PRZECIW", order: 2 },
+						{ id: "abstain", label: "WSTRZYMANIE", order: 3 },
+					];
 
 			return {
 				id: qKey,
@@ -329,19 +329,19 @@ function getVoteQuestionsInOrder(vote, linkedItems = {}) {
 	const singleOptions =
 		Array.isArray(vote?.options) && vote.options.length > 0
 			? vote.options.map((opt, oIdx) =>
-					typeof opt === "string"
-						? { id: opt, label: opt, order: oIdx + 1 }
-						: {
-								id: opt?.id ?? opt?.value ?? oIdx,
-								label: opt?.label ?? opt?.text ?? opt?.title ?? String(opt),
-								order: oIdx + 1,
-							},
-				)
+				typeof opt === "string"
+					? { id: opt, label: opt, order: oIdx + 1 }
+					: {
+						id: opt?.id ?? opt?.value ?? oIdx,
+						label: opt?.label ?? opt?.text ?? opt?.title ?? String(opt),
+						order: oIdx + 1,
+					},
+			)
 			: [
-					{ id: "for", label: "ZA", order: 1 },
-					{ id: "against", label: "PRZECIW", order: 2 },
-					{ id: "abstain", label: "WSTRZYMANIE", order: 3 },
-				];
+				{ id: "for", label: "ZA", order: 1 },
+				{ id: "against", label: "PRZECIW", order: 2 },
+				{ id: "abstain", label: "WSTRZYMANIE", order: 3 },
+			];
 
 	return [
 		{
@@ -453,7 +453,7 @@ export default function VotingDetailsPage() {
 				setCurrentUserId(user.id ?? null);
 				setIsAdmin(
 					user.role === "admin" ||
-						user.permissions?.includes("MANAGE_VOTINGS") === true,
+					user.permissions?.includes("MANAGE_VOTINGS") === true,
 				);
 			} catch {
 				setIsAdmin(false);
@@ -850,13 +850,12 @@ export default function VotingDetailsPage() {
 									)}
 								</div>
 								<span
-									className={`${styles.pill} ${
-										qResult === "passed"
-											? styles["pill--ok"]
-											: qResult === "rejected"
-												? styles["pill--bad"]
-												: styles["pill--neutral"]
-									}`}
+									className={`${styles.pill} ${qResult === "passed"
+										? styles["pill--ok"]
+										: qResult === "rejected"
+											? styles["pill--bad"]
+											: styles["pill--neutral"]
+										}`}
 								>
 									{qResult === "passed" && "Przyjęta"}
 									{qResult === "rejected" && "Odrzucona"}

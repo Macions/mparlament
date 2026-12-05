@@ -69,6 +69,62 @@ function formatVote(v) {
 	}
 }
 
+function getQuestionOptions(question) {
+	const rawOptions = Array.isArray(question?.options)
+		? question.options
+		: Array.isArray(question?.choices)
+			? question.choices
+			: null;
+
+	if (rawOptions && rawOptions.length > 0) {
+		return rawOptions.map((opt, idx) => {
+			if (typeof opt === "string") {
+				const code = normalizeVoteCode(opt) || opt;
+				return {
+					id: code,
+					value: code,
+					label: formatVote(opt),
+					modifierClass: getChoiceButtonClass(code),
+				};
+			}
+			const rawVal = opt?.value ?? opt?.id ?? idx;
+			const code = normalizeVoteCode(rawVal) || String(rawVal);
+			const label =
+				opt?.label ?? opt?.text ?? opt?.title ?? formatVote(rawVal);
+			return {
+				id: opt?.id ?? code,
+				value: code,
+				label,
+				modifierClass: getChoiceButtonClass(code),
+			};
+		});
+	}
+
+	return [
+		{ id: "for", value: "for", label: "ZA", modifierClass: styles.choiceFor },
+		{
+			id: "against",
+			value: "against",
+			label: "PRZECIW",
+			modifierClass: styles.choiceAgainst,
+		},
+		{
+			id: "abstain",
+			value: "abstain",
+			label: "WSTRZYMANIE",
+			modifierClass: styles.choiceAbstain,
+		},
+	];
+}
+
+function getChoiceButtonClass(val) {
+	const code = normalizeVoteCode(val);
+	if (code === "for") return styles.choiceFor || "";
+	if (code === "against") return styles.choiceAgainst || "";
+	if (code === "abstain") return styles.choiceAbstain || "";
+	return styles.choiceCustom || "";
+}
+
 function isVoteAnonymous(vote) {
 	if (!vote) return false;
 	if (typeof vote.isAnonymous === "boolean") return vote.isAnonymous;
@@ -157,6 +213,7 @@ function getSingleVoters(vote) {
 		.map((item, idx) => extractVoterEntry(item, idx))
 		.filter(Boolean);
 }
+
 function getEligibleCount(vote, fallbackTotal = 0) {
 	if (!vote) return fallbackTotal > 0 ? fallbackTotal : null;
 
@@ -193,6 +250,7 @@ function getEligibleCount(vote, fallbackTotal = 0) {
 
 	return fallbackTotal > 0 ? fallbackTotal : null;
 }
+
 function getQuestionVoters(vote, question) {
 	const qId = question?.questionId ?? question?.id;
 	const qIdx = question?.index ?? question?.order ?? null;
@@ -323,15 +381,14 @@ function VotersTable({ voters, emptyMessage }) {
 							<td className={styles.td}>{voter.club || "—"}</td>
 							<td className={styles.td}>
 								<span
-									className={`${styles.choiceTag} ${
-										voter.vote === "for"
+									className={`${styles.choiceTag} ${voter.vote === "for"
 											? styles.choiceTagFor
 											: voter.vote === "against"
 												? styles.choiceTagAgainst
 												: voter.vote === "abstain"
 													? styles.choiceTagAbstain
 													: styles.choiceTagNone
-									}`}
+										}`}
 								>
 									{formatVote(voter.vote)}
 								</span>
@@ -358,7 +415,7 @@ export default function VotingPage() {
 	const [pendingVote, setPendingVote] = useState(null);
 	const [submitting, setSubmitting] = useState(false);
 
-	// BATCH – mapa questionId -> "for" | "against" | "abstain"
+	// BATCH – mapa questionId -> wartość opcji
 	const [batchAnswers, setBatchAnswers] = useState({});
 	const [showBatchConfirm, setShowBatchConfirm] = useState(false);
 
@@ -588,13 +645,17 @@ export default function VotingPage() {
 		});
 	}
 
+	const batchQuestions = useMemo(() => {
+		return Array.isArray(vote?.questions) ? vote.questions : [];
+	}, [vote]);
+
 	const batchSummary = useMemo(() => {
-		const total = vote?.questions?.length || 0;
+		const total = batchQuestions.length;
 		const done = Object.keys(batchAnswers).length;
 		const complete =
-			total > 0 && vote.questions.every((q) => Boolean(batchAnswers[q.id]));
+			total > 0 && batchQuestions.every((q) => Boolean(batchAnswers[q.id]));
 		return { done, total, complete };
-	}, [vote, batchAnswers]);
+	}, [batchQuestions, batchAnswers]);
 
 	// BATCH – potwierdzenie wszystkich głosów
 	async function confirmBatchVote() {
@@ -730,7 +791,6 @@ export default function VotingPage() {
 
 	const singleVoters = isFinished && !isAnonymous ? getSingleVoters(vote) : [];
 	const castSingleVoters = singleVoters.filter((v) => v.vote != null);
-	const missingSingleVoters = singleVoters.filter((v) => v.vote == null);
 
 	const votesFor =
 		vote.votesFor ?? castSingleVoters.filter((v) => v.vote === "for").length;
@@ -752,11 +812,10 @@ export default function VotingPage() {
 				? "Odrzucone"
 				: "Remis";
 
-	const batchQuestions = Array.isArray(vote.resultsPerQuestion)
+	const resultsPerQuestion = Array.isArray(vote.resultsPerQuestion)
 		? vote.resultsPerQuestion
-		: Array.isArray(vote.questions)
-			? vote.questions
-			: [];
+		: batchQuestions;
+
 	const votersCount =
 		castSingleVoters.length > 0 ? castSingleVoters.length : totalVotes;
 
@@ -769,6 +828,7 @@ export default function VotingPage() {
 		eligibleCount && eligibleCount > 0
 			? Math.min(100, Math.round((votersCount / eligibleCount) * 100))
 			: null;
+
 	return (
 		<>
 			<div className={styles.page}>
@@ -881,12 +941,12 @@ export default function VotingPage() {
 								{(linkedItem.content ||
 									linkedItem.description ||
 									linkedItem.preamble) && (
-									<p className={styles.desc}>
-										{linkedItem.content ||
-											linkedItem.description ||
-											linkedItem.preamble}
-									</p>
-								)}
+										<p className={styles.desc}>
+											{linkedItem.content ||
+												linkedItem.description ||
+												linkedItem.preamble}
+										</p>
+									)}
 
 								<div className={styles.linkedFooter}>
 									<div className={styles.linkedMetaRow}>
@@ -934,6 +994,37 @@ export default function VotingPage() {
 						)}
 				</section>
 
+				{/* Podgląd pytań i opcji przed startem głosowania zbiorczego */}
+				{isUpcoming && isBatch && batchQuestions.length > 0 && (
+					<section className={`${styles.card} ${styles.section}`}>
+						<div className={styles.sectionHeader}>
+							<h2 className={styles.sectionTitle}>
+								Pytania i opcje do zagłosowania ({batchQuestions.length})
+							</h2>
+						</div>
+						<ol className={styles.questionsList}>
+							{batchQuestions.map((q, idx) => {
+								const options = getQuestionOptions(q);
+								return (
+									<li key={q.id ?? idx} className={styles.questionItem}>
+										<div className={styles.questionHead}>
+											<span className={styles.itemIndex}>{idx + 1}.</span>
+											<span className={styles.questionTitle}>{q.text}</span>
+										</div>
+										<div className={styles.questionOptionsPreview}>
+											{options.map((opt) => (
+												<span key={opt.id} className={styles.optionPill}>
+													{opt.label}
+												</span>
+											))}
+										</div>
+									</li>
+								);
+							})}
+						</ol>
+					</section>
+				)}
+
 				{/* SINGLE – oddawanie głosu */}
 				{isActive && !isBatch && (
 					<section className={`${styles.card} ${styles.section}`}>
@@ -952,27 +1043,16 @@ export default function VotingPage() {
 							</div>
 						) : (
 							<div className={styles.choiceGrid}>
-								<button
-									type="button"
-									className={`${styles.choiceBtn} ${styles.choiceFor}`}
-									onClick={() => setPendingVote("for")}
-								>
-									ZA
-								</button>
-								<button
-									type="button"
-									className={`${styles.choiceBtn} ${styles.choiceAgainst}`}
-									onClick={() => setPendingVote("against")}
-								>
-									PRZECIW
-								</button>
-								<button
-									type="button"
-									className={`${styles.choiceBtn} ${styles.choiceAbstain}`}
-									onClick={() => setPendingVote("abstain")}
-								>
-									WSTRZYMANIE
-								</button>
+								{getQuestionOptions(vote).map((opt) => (
+									<button
+										key={opt.id}
+										type="button"
+										className={`${styles.choiceBtn} ${opt.modifierClass}`}
+										onClick={() => setPendingVote(opt.value)}
+									>
+										{opt.label}
+									</button>
+								))}
 							</div>
 						)}
 					</section>
@@ -982,7 +1062,9 @@ export default function VotingPage() {
 				{isActive && isBatch && (
 					<section className={`${styles.card} ${styles.section}`}>
 						<div className={styles.sectionHeader}>
-							<h2 className={styles.sectionTitle}>Twój głos</h2>
+							<h2 className={styles.sectionTitle}>
+								Pytania i opcje do zagłosowania
+							</h2>
 							<span className={styles.statusTabCount}>
 								{batchSummary.done} / {batchSummary.total} pytań
 							</span>
@@ -994,13 +1076,13 @@ export default function VotingPage() {
 									Twój głos na pytania w tym pakiecie został zapisany:
 								</p>
 								<ol className={styles.summaryList}>
-									{vote.questions.map((q, idx) => {
+									{batchQuestions.map((q, idx) => {
 										const myAnswer =
 											vote.myAnswers?.find(
 												(a) => String(a.questionId) === String(q.id),
 											)?.vote || null;
 										return (
-											<li key={q.id} className={styles.summaryItem}>
+											<li key={q.id ?? idx} className={styles.summaryItem}>
 												<span className={styles.itemIndex}>{idx + 1}.</span>
 												<span className={styles.summaryText}>{q.text}</span>
 												<span
@@ -1016,12 +1098,13 @@ export default function VotingPage() {
 						) : (
 							<>
 								<ol className={styles.questionsList}>
-									{vote.questions.map((q, idx) => {
+									{batchQuestions.map((q, idx) => {
 										const answer = batchAnswers[q.id];
 										const linked = linkedItems[q.id];
+										const options = getQuestionOptions(q);
 
 										return (
-											<li key={q.id} className={styles.questionItem}>
+											<li key={q.id ?? idx} className={styles.questionItem}>
 												<div className={styles.questionHead}>
 													<span className={styles.itemIndex}>{idx + 1}.</span>
 													<span className={styles.questionTitle}>{q.text}</span>
@@ -1043,36 +1126,21 @@ export default function VotingPage() {
 												)}
 
 												<div className={styles.choiceGridCompact}>
-													<button
-														type="button"
-														className={`${styles.choiceBtn} ${styles.choiceFor} ${
-															answer === "for" ? styles.choiceSelected : ""
-														}`}
-														aria-pressed={answer === "for"}
-														onClick={() => setAnswer(q.id, "for")}
-													>
-														ZA
-													</button>
-													<button
-														type="button"
-														className={`${styles.choiceBtn} ${styles.choiceAgainst} ${
-															answer === "against" ? styles.choiceSelected : ""
-														}`}
-														aria-pressed={answer === "against"}
-														onClick={() => setAnswer(q.id, "against")}
-													>
-														PRZECIW
-													</button>
-													<button
-														type="button"
-														className={`${styles.choiceBtn} ${styles.choiceAbstain} ${
-															answer === "abstain" ? styles.choiceSelected : ""
-														}`}
-														aria-pressed={answer === "abstain"}
-														onClick={() => setAnswer(q.id, "abstain")}
-													>
-														WSTRZYMANIE
-													</button>
+													{options.map((opt) => {
+														const isSelected = answer === opt.value;
+														return (
+															<button
+																key={opt.id}
+																type="button"
+																className={`${styles.choiceBtn} ${opt.modifierClass} ${isSelected ? styles.choiceSelected : ""
+																	}`}
+																aria-pressed={isSelected}
+																onClick={() => setAnswer(q.id, opt.value)}
+															>
+																{opt.label}
+															</button>
+														);
+													})}
 												</div>
 											</li>
 										);
@@ -1097,348 +1165,66 @@ export default function VotingPage() {
 				)}
 
 				{isFinished && !isBatch && (
-					<>
-						<section className={`${styles.card} ${styles.section}`}>
-							<div className={styles.sectionHeader}>
-								<h2 className={styles.sectionTitle}>
-									Głosowanie zakończone — wyniki
-								</h2>
-								<span className={`${styles.pill} ${styles.pillOk}`}>
-									{outcomeLabel}
-								</span>
+					<section className={`${styles.card} ${styles.section}`}>
+						<div className={styles.sectionHeader}>
+							<h2 className={styles.sectionTitle}>
+								Głosowanie zakończone — wyniki
+							</h2>
+							<span className={`${styles.pill} ${styles.pillOk}`}>
+								{outcomeLabel}
+							</span>
+						</div>
+
+						<dl className={styles.metaGrid}>
+							<div className={styles.metaBox}>
+								<dt className={styles.fieldLabel}>ZA</dt>
+								<dd className={styles.metaValue}>{votesFor}</dd>
 							</div>
-
-							<dl className={styles.metaGrid}>
-								<div className={styles.metaBox}>
-									<dt className={styles.fieldLabel}>ZA</dt>
-									<dd className={styles.metaValue}>{votesFor}</dd>
-								</div>
-								<div className={styles.metaBox}>
-									<dt className={styles.fieldLabel}>PRZECIW</dt>
-									<dd className={styles.metaValue}>{votesAgainst}</dd>
-								</div>
-								<div className={styles.metaBox}>
-									<dt className={styles.fieldLabel}>WSTRZYMANIE</dt>
-									<dd className={styles.metaValue}>{abstained}</dd>
-								</div>
-								<div className={styles.metaBox}>
-									<dt className={styles.fieldLabel}>Łącznie głosów</dt>
-									<dd className={styles.metaValue}>{totalVotes}</dd>
-								</div>
-							</dl>
-
-							<dl className={`${styles.metaGrid} ${styles.turnoutGrid}`}>
-								<div className={styles.metaBox}>
-									<dt className={styles.fieldLabel}>Uprawnionych</dt>
-									<dd className={styles.metaValue}>
-										{eligibleCount != null ? eligibleCount : "—"}
-									</dd>
-								</div>
-								<div className={styles.metaBox}>
-									<dt className={styles.fieldLabel}>Głosujących</dt>
-									<dd className={styles.metaValue}>
-										{eligibleCount != null
-											? `${votersCount} z ${eligibleCount}`
-											: votersCount}
-									</dd>
-								</div>
-								<div className={styles.metaBox}>
-									<dt className={styles.fieldLabel}>Frekwencja</dt>
-									<dd className={styles.metaValue}>
-										{turnoutPct != null ? `${turnoutPct}%` : "—"}
-									</dd>
-								</div>
-							</dl>
-						</section>
-
-						<section
-							className={`${styles.card} ${styles.section} ${styles.votersCard}`}
-						>
-							<div className={styles.sectionHeader}>
-								<div>
-									<p className={styles.votersEyebrow}>Protokół głosowania</p>
-									<h2 className={styles.sectionTitle}>Kto jak zagłosował</h2>
-								</div>
-								<span className={`${styles.pill} ${styles.pillNeutral}`}>
-									{isAnonymous
-										? "Głosowanie niejawne"
-										: turnoutPct != null
-											? `${votersCount}/${eligibleCount} (${turnoutPct}%)`
-											: `${votersCount} głosujących`}
-								</span>
+							<div className={styles.metaBox}>
+								<dt className={styles.fieldLabel}>PRZECIW</dt>
+								<dd className={styles.metaValue}>{votesAgainst}</dd>
 							</div>
-
-							{isAnonymous ? (
-								<p className={styles.desc}>
-									Głosowanie było niejawne — imienna lista głosów nie jest
-									dostępna.
-								</p>
-							) : (
-								<>
-									<VotersTable
-										voters={
-											castSingleVoters.length > 0
-												? castSingleVoters
-												: singleVoters
-										}
-										emptyMessage="Brak szczegółów głosów poszczególnych osób w odpowiedzi z API."
-									/>
-									{missingSingleVoters.length > 0 && (
-										<p className={styles.missingNote}>
-											Bez głosu ({missingSingleVoters.length}):{" "}
-											{missingSingleVoters
-												.map((m) =>
-													m.club && m.club !== "—"
-														? `${m.name} (${m.club})`
-														: m.name,
-												)
-												.join(", ")}
-											.
-										</p>
-									)}
-								</>
-							)}
-						</section>
-					</>
-				)}
-
-				{isFinished && isBatch && (
-					<>
-						<section className={`${styles.card} ${styles.section}`}>
-							<div className={styles.sectionHeader}>
-								<h2 className={styles.sectionTitle}>
-									Głosowanie zbiorcze zakończone — wyniki
-								</h2>
-								<span className={`${styles.pill} ${styles.pillNeutral}`}>
-									{batchQuestions.length} pytań
-								</span>
+							<div className={styles.metaBox}>
+								<dt className={styles.fieldLabel}>WSTRZYMANIE</dt>
+								<dd className={styles.metaValue}>{abstained}</dd>
 							</div>
-
-							{batchQuestions.length === 0 ? (
-								<p className={styles.muted}>Brak danych o pytaniach.</p>
-							) : (
-								<ol className={styles.questionsList}>
-									{batchQuestions.map((q, idx) => {
-										const qVoters = getQuestionVoters(vote, {
-											...q,
-											index: idx,
-										});
-										const votedList = qVoters.filter((v) => v.vote != null);
-										const qFor =
-											q.votesFor ??
-											votedList.filter((v) => v.vote === "for").length;
-										const qAgainst =
-											q.votesAgainst ??
-											votedList.filter((v) => v.vote === "against").length;
-										const qAbstain =
-											q.abstained ??
-											votedList.filter((v) => v.vote === "abstain").length;
-										const qCastCount =
-											votedList.length > 0
-												? votedList.length
-												: qFor + qAgainst + qAbstain;
-										const qEligible = getEligibleCount(
-											vote,
-											qVoters.length > 0 ? qVoters.length : qCastCount,
-										);
-										const qTurnout =
-											qEligible && qEligible > 0
-												? Math.min(
-														100,
-														Math.round((qCastCount / qEligible) * 100),
-													)
-												: null;
-
-										return (
-											<li
-												key={q.id || q.questionId || idx}
-												className={styles.questionItem}
-											>
-												<div className={styles.questionHead}>
-													<span className={styles.itemIndex}>{idx + 1}.</span>
-													<span className={styles.questionTitle}>
-														{q.text || q.questionText || `Pytanie ${idx + 1}`}
-													</span>
-												</div>
-												<p className={styles.desc}>
-													ZA: <strong>{qFor}</strong> · PRZECIW:{" "}
-													<strong>{qAgainst}</strong> · WSTRZYMANIE:{" "}
-													<strong>{qAbstain}</strong>
-												</p>
-												<p className={styles.desc}>
-													Uprawnionych: <strong>{qEligible ?? "—"}</strong> ·
-													Głosujących: <strong>{qCastCount}</strong> ·
-													Frekwencja:{" "}
-													<strong>
-														{qTurnout != null ? `${qTurnout}%` : "—"}
-													</strong>
-												</p>
-											</li>
-										);
-									})}
-								</ol>
-							)}
-						</section>
-
-						<section
-							className={`${styles.card} ${styles.section} ${styles.votersCard}`}
-						>
-							<div className={styles.sectionHeader}>
-								<div>
-									<p className={styles.votersEyebrow}>Protokół głosowania</p>
-									<h2 className={styles.sectionTitle}>
-										Kto jak zagłosował — według pytań
-									</h2>
-								</div>
-								<span className={`${styles.pill} ${styles.pillNeutral}`}>
-									{isAnonymous ? "Głosowanie niejawne" : "Głosowanie jawne"}
-								</span>
+							<div className={styles.metaBox}>
+								<dt className={styles.fieldLabel}>Łącznie głosów</dt>
+								<dd className={styles.metaValue}>{totalVotes}</dd>
 							</div>
+						</dl>
 
-							{isAnonymous ? (
-								<p className={styles.desc}>
-									Głosowanie było niejawne — imienna lista głosów nie jest
-									dostępna.
-								</p>
-							) : (
-								<div className={styles.batchVotersList}>
-									{batchQuestions.map((q, idx) => {
-										const qVoters = getQuestionVoters(vote, {
-											...q,
-											index: idx,
-										});
-										const votedList = qVoters.filter((v) => v.vote != null);
-
-										return (
-											<div
-												key={q.id || q.questionId || idx}
-												className={styles.batchVoterBlock}
-											>
-												<div className={styles.questionHead}>
-													<span className={styles.itemIndex}>{idx + 1}.</span>
-													<span className={styles.questionTitle}>
-														{q.text || q.questionText || `Pytanie ${idx + 1}`}
-													</span>
-												</div>
-												<VotersTable
-													voters={votedList.length > 0 ? votedList : qVoters}
-													emptyMessage="Brak szczegółów głosów dla tego pytania."
-												/>
-											</div>
-										);
-									})}
-								</div>
-							)}
-						</section>
-					</>
-				)}
-
-				{isFinished && isBatch && (
-					<>
-						<section className={`${styles.card} ${styles.section}`}>
-							<div className={styles.sectionHeader}>
-								<h2 className={styles.sectionTitle}>
-									Głosowanie zbiorcze zakończone — wyniki
-								</h2>
-								<span className={`${styles.pill} ${styles.pillNeutral}`}>
-									{batchQuestions.length} pytań
-								</span>
+						<dl className={`${styles.metaGrid} ${styles.turnoutGrid}`}>
+							<div className={styles.metaBox}>
+								<dt className={styles.fieldLabel}>Uprawnionych</dt>
+								<dd className={styles.metaValue}>
+									{eligibleCount != null ? eligibleCount : "—"}
+								</dd>
 							</div>
-
-							{batchQuestions.length === 0 ? (
-								<p className={styles.muted}>Brak danych o pytaniach.</p>
-							) : (
-								<ol className={styles.questionsList}>
-									{batchQuestions.map((q, idx) => {
-										const qVoters = getQuestionVoters(vote, {
-											...q,
-											index: idx,
-										});
-										const votedList = qVoters.filter((v) => v.vote != null);
-										const qFor =
-											q.votesFor ??
-											votedList.filter((v) => v.vote === "for").length;
-										const qAgainst =
-											q.votesAgainst ??
-											votedList.filter((v) => v.vote === "against").length;
-										const qAbstain =
-											q.abstained ??
-											votedList.filter((v) => v.vote === "abstain").length;
-
-										return (
-											<li
-												key={q.id || q.questionId || idx}
-												className={styles.questionItem}
-											>
-												<div className={styles.questionHead}>
-													<span className={styles.itemIndex}>{idx + 1}.</span>
-													<span className={styles.questionTitle}>
-														{q.text || q.questionText || `Pytanie ${idx + 1}`}
-													</span>
-												</div>
-												<p className={styles.desc}>
-													ZA: <strong>{qFor}</strong> · PRZECIW:{" "}
-													<strong>{qAgainst}</strong> · WSTRZYMANIE:{" "}
-													<strong>{qAbstain}</strong>
-												</p>
-											</li>
-										);
-									})}
-								</ol>
-							)}
-						</section>
-
-						<section
-							className={`${styles.card} ${styles.section} ${styles.votersCard}`}
-						>
-							<div className={styles.sectionHeader}>
-								<div>
-									<p className={styles.votersEyebrow}>Protokół głosowania</p>
-									<h2 className={styles.sectionTitle}>
-										Kto jak zagłosował — według pytań
-									</h2>
-								</div>
-								<span className={`${styles.pill} ${styles.pillNeutral}`}>
-									{isAnonymous ? "Głosowanie niejawne" : "Głosowanie jawne"}
-								</span>
+							<div className={styles.metaBox}>
+								<dt className={styles.fieldLabel}>Głosujących</dt>
+								<dd className={styles.metaValue}>
+									{eligibleCount != null
+										? `${votersCount} z ${eligibleCount}`
+										: votersCount}
+								</dd>
 							</div>
+							<div className={styles.metaBox}>
+								<dt className={styles.fieldLabel}>Frekwencja</dt>
+								<dd className={styles.metaValue}>
+									{turnoutPct != null ? `${turnoutPct}%` : "—"}
+								</dd>
+							</div>
+						</dl>
 
-							{isAnonymous ? (
-								<p className={styles.desc}>
-									Głosowanie było niejawne — imienna lista głosów nie jest
-									dostępna.
-								</p>
-							) : (
-								<div className={styles.batchVotersList}>
-									{batchQuestions.map((q, idx) => {
-										const qVoters = getQuestionVoters(vote, {
-											...q,
-											index: idx,
-										});
-										const votedList = qVoters.filter((v) => v.vote != null);
-
-										return (
-											<div
-												key={q.id || q.questionId || idx}
-												className={styles.batchVoterBlock}
-											>
-												<div className={styles.questionHead}>
-													<span className={styles.itemIndex}>{idx + 1}.</span>
-													<span className={styles.questionTitle}>
-														{q.text || q.questionText || `Pytanie ${idx + 1}`}
-													</span>
-												</div>
-												<VotersTable
-													voters={votedList.length > 0 ? votedList : qVoters}
-													emptyMessage="Brak szczegółów głosów dla tego pytania."
-												/>
-											</div>
-										);
-									})}
-								</div>
-							)}
-						</section>
-					</>
+						{!isAnonymous && <VotersTable voters={castSingleVoters} />}
+						{isAnonymous && (
+							<p className={styles.muted}>
+								Głosowanie było niejawne — lista głosujących nie jest
+								udostępniana.
+							</p>
+						)}
+					</section>
 				)}
 
 				{isFinished && isBatch && (
@@ -1449,72 +1235,55 @@ export default function VotingPage() {
 							</h2>
 						</div>
 
-						{isAnonymous ? (
-							<p className={styles.desc}>
-								Głosowanie było niejawne — lista osób, które oddały głos, nie
-								jest dostępna.
-							</p>
-						) : batchQuestions.length === 0 ? (
-							<p className={styles.muted}>Brak danych o pytaniach.</p>
-						) : (
-							<ol className={styles.questionsList}>
-								{batchQuestions.map((q, idx) => {
-									const qVoters = getQuestionVoters(vote, { ...q, index: idx });
-									const votedList = qVoters.filter((v) => v.vote != null);
-									const qFor =
-										q.votesFor ??
-										votedList.filter((v) => v.vote === "for").length;
-									const qAgainst =
-										q.votesAgainst ??
-										votedList.filter((v) => v.vote === "against").length;
-									const qAbstain =
-										q.abstained ??
-										votedList.filter((v) => v.vote === "abstain").length;
+						<ol className={styles.questionsList}>
+							{resultsPerQuestion.map((q, idx) => {
+								const qVoters = !isAnonymous
+									? getQuestionVoters(vote, { ...q, index: idx })
+									: [];
+								const qFor =
+									q.votesFor ??
+									qVoters.filter((v) => v.vote === "for").length;
+								const qAgainst =
+									q.votesAgainst ??
+									qVoters.filter((v) => v.vote === "against").length;
+								const qAbstain =
+									q.abstained ??
+									qVoters.filter((v) => v.vote === "abstain").length;
 
-									return (
-										<li
-											key={q.id || q.questionId || idx}
-											className={styles.questionItem}
-										>
-											<div className={styles.questionHead}>
-												<span className={styles.itemIndex}>{idx + 1}.</span>
-												<span className={styles.questionTitle}>
-													{q.text || q.questionText || `Pytanie ${idx + 1}`}
-												</span>
-											</div>
-											<p className={styles.desc}>
-												ZA: <strong>{qFor}</strong> · PRZECIW:{" "}
-												<strong>{qAgainst}</strong> · WSTRZYMANIE:{" "}
-												<strong>{qAbstain}</strong>
-											</p>
-											<VotersTable
-												voters={votedList.length > 0 ? votedList : qVoters}
-												emptyMessage="Brak szczegółów głosów dla tego pytania."
-											/>
-										</li>
-									);
-								})}
-							</ol>
-						)}
+								return (
+									<li key={q.id ?? q.questionId ?? idx} className={styles.questionItem}>
+										<div className={styles.questionHead}>
+											<span className={styles.itemIndex}>{idx + 1}.</span>
+											<span className={styles.questionTitle}>
+												{q.text || q.questionText || `Pytanie ${idx + 1}`}
+											</span>
+										</div>
+
+										<div className={styles.questionStatsRow}>
+											<span>ZA: <strong>{qFor}</strong></span>
+											<span>PRZECIW: <strong>{qAgainst}</strong></span>
+											<span>WSTRZYMANIE: <strong>{qAbstain}</strong></span>
+										</div>
+
+										{!isAnonymous && qVoters.length > 0 && (
+											<VotersTable voters={qVoters} />
+										)}
+									</li>
+								);
+							})}
+						</ol>
 					</section>
 				)}
 			</div>
 
-			{/* Modal potwierdzenia – SINGLE */}
-			{pendingVote && isActive && !isBatch && (
-				<div
-					className={styles.modalOverlay}
-					role="dialog"
-					aria-modal="true"
-					aria-labelledby="vp-single-modal-title"
-				>
-					<div className={styles.modal}>
-						<h3 id="vp-single-modal-title" className={styles.modalTitle}>
-							Potwierdź głos
-						</h3>
-						<p className={styles.modalText}>
-							Wybrana opcja: <strong>{formatVote(pendingVote)}</strong>. Czy
-							potwierdzasz oddanie głosu?
+			{/* Potwierdzenie głosu SINGLE */}
+			{pendingVote && (
+				<div className={styles.modalBackdrop} role="dialog" aria-modal="true">
+					<div className={styles.modalCard}>
+						<h2 className={styles.modalTitle}>Potwierdź swój głos</h2>
+						<p className={styles.desc}>
+							Wybierasz opcję: <strong>{formatVote(pendingVote)}</strong>. Po
+							zatwierdzeniu nie będzie można zmienić głosu.
 						</p>
 						<div className={styles.modalActions}>
 							<button
@@ -1531,32 +1300,21 @@ export default function VotingPage() {
 								disabled={submitting}
 								onClick={confirmVote}
 							>
-								{submitting ? "Wysyłanie…" : "Potwierdź"}
+								{submitting ? "Wysyłanie…" : "Potwierdź głos"}
 							</button>
 						</div>
 					</div>
 				</div>
 			)}
 
-			{/* Modal potwierdzenia – BATCH */}
-			{showBatchConfirm && isActive && isBatch && (
-				<div
-					className={styles.modalOverlay}
-					role="dialog"
-					aria-modal="true"
-					aria-labelledby="vp-batch-modal-title"
-				>
-					<div className={`${styles.modal} ${styles.modalWide}`}>
-						<h3 id="vp-batch-modal-title" className={styles.modalTitle}>
-							Potwierdź wszystkie głosy
-						</h3>
-						<p className={styles.modalText}>
-							Po zatwierdzeniu głosów nie będzie można ich zmienić.
-						</p>
-
-						<ol className={`${styles.summaryList} ${styles.summaryListModal}`}>
-							{vote.questions.map((q, idx) => (
-								<li key={q.id} className={styles.summaryItem}>
+			{/* Potwierdzenie głosów BATCH */}
+			{showBatchConfirm && (
+				<div className={styles.modalBackdrop} role="dialog" aria-modal="true">
+					<div className={styles.modalCard}>
+						<h2 className={styles.modalTitle}>Potwierdź wszystkie głosy</h2>
+						<ol className={styles.summaryList}>
+							{batchQuestions.map((q, idx) => (
+								<li key={q.id ?? idx} className={styles.summaryItem}>
 									<span className={styles.itemIndex}>{idx + 1}.</span>
 									<span className={styles.summaryText}>{q.text}</span>
 									<span
@@ -1569,7 +1327,6 @@ export default function VotingPage() {
 								</li>
 							))}
 						</ol>
-
 						<div className={styles.modalActions}>
 							<button
 								type="button"
@@ -1577,7 +1334,7 @@ export default function VotingPage() {
 								disabled={submitting}
 								onClick={() => setShowBatchConfirm(false)}
 							>
-								Anuluj
+								Wróć do pytań
 							</button>
 							<button
 								type="button"
@@ -1585,7 +1342,7 @@ export default function VotingPage() {
 								disabled={submitting}
 								onClick={confirmBatchVote}
 							>
-								{submitting ? "Wysyłanie…" : "Zatwierdź wszystkie"}
+								{submitting ? "Wysyłanie…" : "Wyślij głosy"}
 							</button>
 						</div>
 					</div>

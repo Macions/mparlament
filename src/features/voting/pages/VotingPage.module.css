@@ -614,6 +614,7 @@
 		align-items: flex-start;
 	}
 }
+
 /* ─────────────────────────────────────────────
    Tabela głosujących (głosowanie jawne)
    ───────────────────────────────────────────── */
@@ -669,6 +670,7 @@
 	font-size: 13px;
 	font-variant-numeric: tabular-nums;
 }
+
 /* ─────────────────────────────────────────────
    Wyróżniona sekcja: Protokół / Kto jak zagłosował
    ───────────────────────────────────────────── */
@@ -714,4 +716,67 @@
 .batchVoterBlock:first-child {
 	padding-top: 0;
 	border-top: none;
+}
+
+/* ─────────────────────────────────────────────
+   Opcje pytań, statystyki pytań i modale
+   ───────────────────────────────────────────── */
+.questionOptionsPreview {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	padding-left: 22px;
+}
+
+.optionPill {
+	display: inline-flex;
+	align-items: center;
+	height: 26px;
+	padding: 0 10px;
+	border-radius: 4px;
+	background: #fff;
+	border: 1px solid #d9d3c8;
+	color: #2b2722;
+	font-size: 12px;
+	font-weight: 500;
+}
+
+.questionStatsRow {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 16px;
+	padding-top: 10px;
+	border-top: 1px solid #e6e2da;
+	font-size: 13px;
+	color: #4d473e;
+	font-variant-numeric: tabular-nums;
+}
+
+.modalBackdrop {
+	position: fixed;
+	inset: 0;
+	z-index: 50;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 20px;
+	background: rgba(20, 17, 12, 0.45);
+}
+
+.modalCard {
+	width: 100%;
+	max-width: 560px;
+	max-height: 85vh;
+	overflow-y: auto;
+	background: #fbfaf7;
+	border: 1px solid #e6e2da;
+	border-radius: 8px;
+	padding: 24px;
+	box-shadow: 0 12px 32px rgba(20, 17, 12, 0.16);
+}
+
+@media (max-width: 720px) {
+	.questionOptionsPreview {
+		padding-left: 0;
+	}
 }

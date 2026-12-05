@@ -186,6 +186,7 @@ export default function CreateVoting() {
 		description: "",
 		category: "",
 		votingMode: "single",
+		question: "",
 		questions: [],
 		recipientsType: "all",
 		selectedSessionId: "",
@@ -543,6 +544,11 @@ export default function CreateVoting() {
 								vote.votingMode === "batch" || vote.voting_mode === "batch"
 									? "batch"
 									: "single",
+							question:
+								vote.question ||
+								vote.questionText ||
+								vote.question_text ||
+								"",
 							questions: normalizedQuestions,
 							recipientsType: normalizedRecipientsType,
 							selectedSessionId: rawSessionId ? String(rawSessionId) : "",
@@ -767,8 +773,12 @@ export default function CreateVoting() {
 					"Data zakończenia musi być późniejsza niż data rozpoczęcia.";
 			}
 		}
+
 		if (step === 4) {
 			if (formData.votingMode === "single") {
+				if (!formData.question.trim()) {
+					nextErrors.question = "Wpisz treść pytania do zagłosowania.";
+				}
 				if (formData.linkedItemType === "resolution" && !formData.linkedItemId) {
 					nextErrors.linkedItem = "Wybierz uchwałę z listy.";
 				}
@@ -1229,11 +1239,16 @@ export default function CreateVoting() {
 				formData.recipientsType === "individual" ||
 				formData.recipientsType === "session_present";
 
+			const singleQuestionText =
+				formData.votingMode === "single" ? formData.question.trim() : "";
+
 			const payload = {
 				title: formData.title.trim(),
 				description: formData.description.trim(),
 				category: formData.category,
 				votingMode: formData.votingMode,
+				question: singleQuestionText,
+				questionText: singleQuestionText,
 				questions: formData.votingMode === "batch" ? formData.questions : [],
 				recipientsType: formData.recipientsType,
 				sessionId:
@@ -2086,15 +2101,37 @@ export default function CreateVoting() {
 			</div>
 
 			{formData.votingMode === "single" ? (
-				renderLinkPicker({
-					linkedType: formData.linkedItemType,
-					onChangeType: handleLinkedItemTypeChange,
-					resId: selectedResolution,
-					onPickRes: handleSingleResolutionPick,
-					amdId: selectedAmendment,
-					onPickAmd: handleSingleAmendmentPick,
-					errorText: errors.linkedItem,
-				})
+				<>
+					<div className={styles.field}>
+						<label htmlFor="cv-single-question" className={styles.label}>
+							Pytanie do zagłosowania *
+						</label>
+						<input
+							id="cv-single-question"
+							type="text"
+							className={`${styles.input} ${errors.question ? styles.hasError : ""}`}
+							value={formData.question}
+							onChange={(e) => {
+								setFormData((prev) => ({ ...prev, question: e.target.value }));
+								setErrors((prev) => ({ ...prev, question: undefined }));
+							}}
+							placeholder="Np. Czy przyjmujesz poprawkę nr 3 bez zmian?"
+						/>
+						{errors.question && (
+							<span className={styles.error}>{errors.question}</span>
+						)}
+					</div>
+
+					{renderLinkPicker({
+						linkedType: formData.linkedItemType,
+						onChangeType: handleLinkedItemTypeChange,
+						resId: selectedResolution,
+						onPickRes: handleSingleResolutionPick,
+						amdId: selectedAmendment,
+						onPickAmd: handleSingleAmendmentPick,
+						errorText: errors.linkedItem,
+					})}
+				</>
 			) : (
 				<div className={styles.field}>
 					<span className={styles.label}>Pytania w głosowaniu zbiorczym *</span>
