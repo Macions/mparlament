@@ -123,6 +123,7 @@ export function NotificationsProvider({ children }) {
 	useEffect(() => {
 		if (!user) return;
 		intervalRef.current = setInterval(() => {
+			if (document.hidden) return;
 			void fetchNotifications();
 		}, POLL_MS);
 		return () => {
@@ -173,7 +174,7 @@ export function NotificationsProvider({ children }) {
 			if (!notification.read) {
 				try {
 					await markAsRead(notification.id);
-				} catch {}
+				} catch { }
 			}
 
 			if (notification.type === "voting_pending" && notification.votingId) {
